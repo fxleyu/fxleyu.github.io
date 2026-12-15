@@ -5,7 +5,10 @@ layout: default
 
 {%- assign sorted_posts = site.posts | sort: 'date' | reverse -%}
 <div class="apple-library">
-    <header class="interior-heading"><p class="interior-kicker">所有记录</p><h1>文章归档</h1><p class="interior-description">按主题寻找线索，沿时间慢慢翻阅。</p></header>
+    <header class="interior-heading">
+        <h1>文章归档</h1>
+        <p class="archive-range">{{ sorted_posts.last.date | date: '%Y' }} — {{ sorted_posts.first.date | date: '%Y' }}</p>
+    </header>
     <div class="apple-library-grid">
         <aside class="apple-library-sidebar" aria-label="浏览文章">
             <div class="library-filters"><h2>主题</h2>

@@ -1,7 +1,16 @@
 /* Shared typography, readable post content, and accessible reading controls. */
 :root {
-  --paper:#fff; --ink:#1d1d1f; --muted:#6e6e73; --line:#e6e6e9; --soft:#f5f5f7;
-  --accent:#0066cc; --accent-strong:#004f9e; --site-width:1080px; --reading-width:720px;
+  --paper: #fdfcf9;
+  --ink: #202735;
+  --muted: #626b79;
+  --line: #e5e5e2;
+  --soft: #f2f3f3;
+  --accent: #315eb5;
+  --accent-strong: #224587;
+  --tint: #e8f0ff;
+  --site-width: 1104px;
+  --reading-width: 720px;
+  --display: Georgia, "Songti SC", "Noto Serif CJK SC", "Source Han Serif SC", STSong, SimSun, serif;
   --sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue","PingFang SC","Microsoft YaHei",sans-serif;
   --serif:"New York",Georgia,"Songti SC",STSong,serif;
   --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
@@ -88,7 +97,7 @@ hr {
 }
 .topic-tag:hover {
   color: var(--ink);
-  background: #e9ede6;
+  background: var(--tint);
 }
 .article-tags {
   display: flex;
@@ -482,7 +491,7 @@ hr {
 .archive-primary-topics { display: flex; flex-wrap: wrap; gap: 8px; padding-bottom: 20px; }
 .archive-primary-topics .topic-tag { background: transparent; padding: 8px 14px; border-color: transparent; }
 .archive-primary-topics .topic-tag span { margin-left: 6px; font-size: .75rem; }
-.archive-primary-topics .is-active { color: var(--accent-strong); background: #edf2ec; border-color: #d9e4d9; font-weight: 600; }
+.archive-primary-topics .is-active { color: var(--accent-strong); background: var(--tint); border-color: var(--line); font-weight: 600; }
 .archive-tag-filter { padding: 14px 0; border-block: 1px solid var(--line); }
 .archive-tag-filter > summary { display: flex; align-items: center; gap: 10px; min-height: 32px; font-size: .875rem; cursor: pointer; }
 .archive-tag-filter > summary::before { content: "+"; color: var(--accent); }

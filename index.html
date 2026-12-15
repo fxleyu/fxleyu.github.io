@@ -4,40 +4,70 @@ description: "Java、系统设计、读书笔记与生活记录。风雪乐雨�
 ---
 
 {% if paginator.page == 1 %}
-<div class="apple-home">
-    <header class="apple-intro">
-        <div><p class="apple-kicker">{{ site.author_bio | upcase | escape }}</p><h1>风雪乐雨<span class="apple-title-dot">.</span></h1><p class="apple-description">记录技术，阅读世界，<br class="mobile-break">也记录生活中的自己。</p></div>
-        <a class="apple-author" href="{{ site.baseurl }}/about/" aria-label="关于风雪乐雨"><img src="{{ site.author_avatar | prepend: site.baseurl }}" alt="风雪乐雨的头像" width="88" height="88"></a>
+<div class="home">
+    <header class="home-intro">
+        <div>
+            <h1>风雪乐雨<svg width="43" height="40" viewBox="0 0 43 40" aria-hidden="true"><path d="M6 22Q8 9 11 6m5 20Q27 11 30 11m-7 23 15-5" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round"/></svg></h1>
+            <p class="home-byline">{{ site.author_bio | escape }}</p>
+            <p class="home-description">记录技术，阅读世界，也记录生活中的自己。</p>
+        </div>
+        <a class="home-illustration" href="{{ '/about/' | relative_url }}" aria-label="关于风雪乐雨">
+            <img src="{{ '/img/reading-cat.svg' | relative_url }}" width="580" height="300" alt="">
+        </a>
     </header>
     <section aria-labelledby="featured-heading">
-        <div class="apple-section-title"><h2 id="featured-heading">精选阅读</h2><span>从这几篇开始</span></div>
-        <div class="apple-featured">
+        <div class="home-section-title">
+            <h2 id="featured-heading">
+                <svg viewBox="0 0 28 28" aria-hidden="true"><path d="M13 3q1-2 2 0l3 7 7 .6q2 .2.3 2L20 18l1 7-7-3.7L7 25l1-8-6-6 8-1Z" fill="#ffda80"/></svg>
+                精选阅读
+            </h2>
+        </div>
+        <div class="featured-stories">
             {% for selection in site.data.reading.featured %}
             {% assign selected_post = site.posts | where: 'url', selection.url | first %}
             {% if selected_post %}
-            <a class="apple-story apple-story-{{ forloop.index0 }}" href="{{ selected_post.url | prepend: site.baseurl }}">
-                <div class="apple-story-category">{{ selection.topic | escape }}</div>
-                <h3>{{ selection.display_title | default: selected_post.title | escape }}{% if selection.display_emphasis %}<span class="apple-aqs">{{ selection.display_emphasis | escape }}</span>{% endif %}</h3>
-                <p>{{ selection.summary | escape }}</p>
-                <div class="apple-story-bottom"><time datetime="{{ selected_post.date | date_to_xmlschema }}">{{ selected_post.date | date: '%Y.%m.%d' }}</time><span class="apple-arrow" aria-hidden="true">↗</span></div>
+            {% capture cover %}{% cycle 'hills', 'architecture', 'summer' %}{% endcapture %}
+            <a class="story" href="{{ selected_post.url | relative_url }}">
+                <img class="story-cover" src="{{ '/img/' | append: cover | append: '.svg' | relative_url }}" width="480" height="200" alt="">
+                <div class="story-body">
+                    <div class="story-meta">
+                        <span>{{ selection.topic | escape }}</span>
+                        <time datetime="{{ selected_post.date | date_to_xmlschema }}">{{ selected_post.date | date: '%Y.%m.%d' }}</time>
+                    </div>
+                    <h3>{{ selection.display_title | default: selected_post.title | escape }}{% if selection.display_emphasis %}<em>{{ selection.display_emphasis | escape }}</em>{% endif %}</h3>
+                    <p>{{ selection.summary | escape }}</p>
+                </div>
             </a>
             {% endif %}
             {% endfor %}
         </div>
     </section>
-    <div class="apple-lower">
-        <section class="apple-recent" aria-labelledby="recent-heading">
-            <div class="apple-section-title"><h2 id="recent-heading">按时间阅读</h2><a href="{{ site.baseurl }}/archive/">全部 {{ site.posts.size }} 篇 <span aria-hidden="true">›</span></a></div>
+    <div class="home-lower">
+        <section aria-labelledby="recent-heading">
+            <div class="home-section-title">
+                <h2 id="recent-heading">
+                    <svg viewBox="0 0 28 28" aria-hidden="true"><path d="M4 5Q12 4 22 5v18Q14 22 4 24Z" fill="#c7ddff"/><path d="M9 10h8m-8 5h5M17 19l7-9 2 2-7 9-3 1Z" fill="#fff"/></svg>
+                    最近文章
+                </h2>
+                <a href="{{ '/archive/' | relative_url }}">全部 {{ site.posts.size }} 篇 <span aria-hidden="true">→</span></a>
+            </div>
             {% for post in paginator.posts limit: 8 %}
-            <article class="apple-recent-row"><time datetime="{{ post.date | date_to_xmlschema }}">{{ post.date | date: '%Y.%m.%d' }}</time><h3><a href="{{ post.url | prepend: site.baseurl }}">{{ post.title | escape }}<span aria-hidden="true">↗</span></a></h3></article>
+            <article class="recent-row">
+                <h3><a href="{{ post.url | relative_url }}">{{ post.title | escape }}</a></h3>
+                <time datetime="{{ post.date | date_to_xmlschema }}">{{ post.date | date: '%Y.%m.%d' }}</time>
+            </article>
             {% endfor %}
         </section>
-        <aside class="apple-topics" aria-label="按主题阅读">
-            <h2>按主题阅读</h2>
+        <aside class="home-topics" aria-labelledby="topics-heading">
+            <div class="home-section-title">
+                <h2 id="topics-heading">
+                    <svg viewBox="0 0 28 28" aria-hidden="true"><path d="M3 22V5h8l3 3h10v14Z" fill="#c6e2d3"/><path d="m3 22 3-10h20l-3 10Z" fill="#e3f1e8"/></svg>
+                    按主题阅读
+                </h2>
+            </div>
             {% for topic in site.data.reading.topics %}
-            <a href="{{ site.baseurl }}/archive/?topic={{ topic.id }}"><span><strong>{{ topic.label | escape }}</strong><small>{{ topic.description | escape }}</small></span><span aria-hidden="true">›</span></a>
+            <a href="{{ '/archive/' | relative_url }}?topic={{ topic.id }}"><span><strong>{{ topic.label | escape }}</strong><small>{{ topic.description | escape }}</small></span><span aria-hidden="true">→</span></a>
             {% endfor %}
-            <p class="apple-archive-note">{{ site.posts.last.date | date: '%Y' }}—{{ site.posts.first.date | date: '%Y' }}<br>{{ site.posts.size }} 篇记录，慢慢积累。</p>
         </aside>
     </div>
 </div>

@@ -6,19 +6,19 @@ permalink: /search/
 ---
 
 <section class="apple-search" id="site-search" aria-labelledby="search-title" data-search-index="{{ '/search.json' | prepend: site.baseurl }}">
-    <header class="interior-heading"><p class="interior-kicker">搜索文集</p><h1 id="search-title">找一篇想读的文章。</h1><p class="interior-description">搜索标题、标签与正文。</p></header>
+    <header class="interior-heading"><h1 id="search-title">{{ page.title | escape }}</h1></header>
     <form class="search-form" role="search" action="{{ site.baseurl }}/search/" method="get">
         <label class="interior-sr-only" for="search-input">搜索关键词</label>
         <div class="search-field">
             <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
-            <input type="search" id="search-input" name="q" placeholder="试试 Java、架构、缓存……" autocomplete="off" enterkeyhint="search" aria-describedby="search-status">
+            <input type="search" id="search-input" name="q" placeholder="搜索标题、标签或正文" autocomplete="off" enterkeyhint="search" aria-describedby="search-status">
             <button class="search-submit" type="submit">搜索</button>
         </div>
     </form>
     <p class="search-status" id="search-status" role="status" aria-live="polite" aria-atomic="true">输入关键词，找一篇想读的文章。</p>
     <div id="search-results" class="search-results"></div>
     <section class="search-discovery" id="search-discovery">
-        <div class="search-discovery-heading"><h2>也可以从主题开始</h2><span>{{ site.posts.size }} 篇文章</span></div>
+        <div class="search-discovery-heading"><h2>按主题阅读</h2><span>{{ site.posts.size }} 篇文章</span></div>
         <nav class="search-topic-cards" aria-label="按主题浏览文章">
             {% for topic in site.data.reading.topics %}
             <a href="{{ site.baseurl }}/archive/?topic={{ topic.id }}"><span class="search-topic-number">0{{ forloop.index }}</span><strong>{{ topic.label | escape }}</strong><p>{{ topic.description | escape }}</p><span class="search-topic-arrow" aria-hidden="true">›</span></a>

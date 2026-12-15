@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 200">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#afd4f4"/><stop offset="1" stop-color="#fff8e7"/>
+    </linearGradient>
+    <filter id="grain"><feTurbulence type="fractalNoise" baseFrequency=".52" numOctaves="3" stitchTiles="stitch"/></filter>
+    <path id="pine" d="M-1 0v-13l-11 2 6-9-4 1 7-12-4 2 7-18 6 17-3-1 7 12-5-1 7 8-10-1 1 13Z"/>
+    <path id="tuft" d="m0 0-6-8 7 5 3-11 1 10 7-3-5 7Z"/>
+  </defs>
+  <path fill="url(#sky)" d="M0 0h480v200H0z"/>
+  <circle cx="315" cy="58" r="31" fill="#ffcc66"/>
+  <g fill="#fffdf4">
+    <path d="M-8 24q19-9 37 9 17-8 27 9 22-3 32 6l-96 1ZM82 58q9-3 20-3c3-12 11-19 26-14q11-28 36-13 10 7 10 17 15-5 25 7l27 4Q161 61 82 58Z"/>
+    <path d="M352 73q4-5 15-4 6-12 18-7 2-16 26-14c6-27 35-36 50-14l22-7v48Z"/>
+  </g>
+  <g fill="none" stroke="#284265" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.4">
+    <path d="M229 53q6-2 12 5 3-9 11-10m-41 22q5-2 10 2 3-6 8-7m18-34q5 0 8 3 2-6 8-6"/>
+  </g>
+  <!-- The far shore and its reflection -->
+  <path fill="#9abce0" d="M0 82l21-17 57 20 29-10 46 22 38-2 18 2 31-16 33 13 24 5 55-21 17 7 34-17 62 19 15-6v65H0Z"/>
+  <path fill="#7296c5" d="M0 91q44-21 84 1l36-4 29 9 32 7 30 3 37 11q45-3 70-17l27-6q14-6 51 0l20-5 66-25v74H0Z"/>
+  <path fill="#badcf0" d="M0 126h480v74H0z"/>
+  <path fill="#547aab" d="M0 67q35 4 60 16l66 26 64 10 32 10H0Zm480 18-71 22-54 4-15 6-26 3-45 9h211z"/>
+  <path stroke="#fffefa" stroke-linecap="round" stroke-width="2" d="M209 131h75m14 1h29m-58 4h46m-58 6h22m31-3h40m-64 6h36m41-10h43m-62 13h23m-53 4h16m-4 5h41m-15 7h19"/>
+  <path fill="#3d608d" d="M0 105q94 19 132 46l101 13-24 40H0Zm480 23q-61 3-74 16l-35 8 25 7 84 2Z"/>
+  <g fill="#395b82">
+    <use href="#pine" transform="translate(400 151) scale(.42)"/><use href="#pine" transform="translate(413 147) scale(.56)"/>
+    <use href="#pine" transform="translate(431 148) scale(.8)"/><use href="#pine" transform="translate(443 141) scale(.63)"/>
+    <use href="#pine" transform="translate(455 141) scale(.9)"/><use href="#pine" transform="translate(471 135) scale(1.16)"/>
+  </g>
+  <path fill="#294568" d="M0 130q83 34 170 31 51-2 86 11l73 12q66-12 151-26v42H0Z"/>
+  <g fill="#253f61">
+    <use href="#pine" transform="translate(8 151) scale(2.4)"/><use href="#pine" transform="translate(44 157) scale(1.57)"/>
+    <use href="#pine" transform="translate(69 175) scale(1.27)"/><use href="#pine" transform="translate(96 175) scale(.84)"/>
+    <use href="#pine" transform="translate(451 188) scale(1.2)"/><use href="#pine" transform="translate(479 179) scale(1.8)"/>
+  </g>
+  <g fill="#4d7198">
+    <use href="#tuft" x="38" y="178"/><use href="#tuft" x="98" y="190"/><use href="#tuft" x="139" y="169"/>
+    <use href="#tuft" x="262" y="182"/><use href="#tuft" x="305" y="197"/><use href="#tuft" x="412" y="181"/>
+  </g>
+  <g fill="#ffda87">
+    <circle cx="72" cy="182" r="3"/><circle cx="88" cy="177" r="2"/><circle cx="108" cy="187" r="2"/>
+    <circle cx="124" cy="166" r="2.5"/><circle cx="254" cy="174" r="3"/><circle cx="271" cy="179" r="2"/>
+    <circle cx="392" cy="188" r="2"/><circle cx="407" cy="174" r="3.5"/><circle cx="430" cy="184" r="2"/>
+  </g>
+  <!-- A quiet spot on the hill -->
+  <g stroke="#23334c" stroke-width="3" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M197 165q-12 14-35 11c-20-3-35 1-32 9q3 6 12 2 13-3 28 0 24 4 40-14" fill="#fffcf1"/>
+    <path d="M181 172q-11-18 6-41-16-11-9-35l5-14 13 11q10-3 22 0l13-11q9 22 4 35-2 8-13 15 13 19 8 38-20 7-49 2Z" fill="#fffdf4"/>
+    <path d="M184 128q16 8 40 1l1 7q-19 8-42 0Z" fill="#ffba50"/>
+    <path d="M187 132q-20 1-29-13-5-7-17-5l6 5-7 3c19-2 16 25 46 15Z" fill="#ffba50"/>
+  </g>
+  <path filter="url(#grain)" opacity=".19" style="mix-blend-mode:multiply" d="M0 0h480v200H0z"/>
+</svg>

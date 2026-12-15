@@ -1,6 +1,6 @@
 /* Offline support for fxleyu.github.io. Bump this version when the app shell changes. */
 const CACHE_PREFIX = 'fxleyu-';
-const CACHE_NAME = CACHE_PREFIX + 'apple-20260911-v9';
+const CACHE_NAME = CACHE_PREFIX + 'reading-20261215-v10';
 const LEGACY_CACHES = ['precache-v1', 'runtime', 'main-precache-v1', 'main-runtime', 'main-precache-then-runtime'];
 const PRECACHE_LIST = [
   './',
@@ -14,6 +14,10 @@ const PRECACHE_LIST = [
   './assets/dist/snackbar.min.js',
   './assets/dist/sw-registration.min.js',
   './img/avatar_fxleyu.png',
+  './img/reading-cat.svg',
+  './img/hills.svg',
+  './img/architecture.svg',
+  './img/summer.svg',
   './img/favicon.ico'
 ];
 

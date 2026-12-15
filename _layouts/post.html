@@ -8,7 +8,6 @@ layout: default
 <article class="apple-reader reading-{{ article_topic }} reader-no-outline">
     <nav class="interior-breadcrumb" aria-label="文章位置"><a href="{{ site.baseurl }}/">文章</a><span aria-hidden="true">/</span><a href="{{ site.baseurl }}/archive/?topic={{ article_topic }}">{{ topic.label | escape }}</a></nav>
     <header class="article-heading apple-document-head">
-        <p class="interior-kicker">{{ topic.label | escape }} · 阅读记录</p>
         <h1>{{ page.title | escape }}</h1>
         {% if page.subtitle and page.subtitle != '' %}<p class="article-subtitle">{{ page.subtitle | escape }}</p>{% endif %}
         <div class="article-meta-row"><div class="article-byline">

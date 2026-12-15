@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 200">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#b4dcd9"/><stop offset="1" stop-color="#fffce0"/>
+    </linearGradient>
+    <filter id="grain"><feTurbulence type="fractalNoise" baseFrequency=".57" numOctaves="3" stitchTiles="stitch"/></filter>
+    <path id="flower" d="M0 0q-9-8-1-6 7-10 5 1 8 3-4 5"/>
+    <g id="tree">
+      <path d="M0 0v-32" fill="none" stroke="#3c5244" stroke-width="4"/>
+      <path d="M-19-27q-8-11 1-26-2-23 13-32 15-9 21 25 15 18 0 36-15 10-35-3Z" fill="#568771"/>
+      <path d="M0-61v37m0-12 9-11m-10 5-7-10" fill="none" stroke="#365e52" stroke-width="2.3" stroke-linecap="round"/>
+    </g>
+  </defs>
+  <path fill="url(#sky)" d="M0 0h480v200H0Z"/>
+  <g fill="#fffef2">
+    <path d="M-5 52q12-11 25-7 6-16 24-14 16-31 42-20 16 5 20 25 22-3 29 11 25-1 37 7L0 58Zm198-21 25-4q5-10 18-7c10-16 30-14 32 3q17-2 19 5l18 3Z"/>
+    <path d="M342 51q7-7 24-6 2-18 22-19 22-28 48 1 22-3 25 14l19 1v11Z"/>
+  </g>
+  <path fill="none" stroke="#2d5148" stroke-width="2.5" stroke-linecap="round" d="M133 24q5-2 10 4 2-8 9-8m-2 16q5-1 8 3 2-6 7-7m157-7q4-1 8 3 1-5 6-6"/>
+  <path fill="#8ab9a1" d="M0 113Q56 65 134 74q26 3 54 15c69 28 130-16 168-16q71 6 124-9v80H0Z"/>
+  <path fill="#6b9b80" d="M0 108q66 5 126-2c52-6 74-39 123-40q18-1 71 16c71 29 103 3 160 7v50H0Z"/>
+  <path fill="#568468" d="M0 115q11-9 22-7 9-13 36-8c20-16 28-12 47-3q26-10 41 7 13-4 25 7l111 19 78-17q25-24 78-15l42-14v81H0Z"/>
+  <path fill="#b6ce7c" d="M0 157c117-30 236-8 325-38 86-29 117-6 155-14v95H0Z"/>
+  <path fill="#a8c872" d="M0 116q150-21 257 19 125 42 223 13v52H0Z"/>
+  <use href="#tree" transform="translate(223 126) scale(.6)"/>
+  <use href="#tree" transform="translate(198 128) scale(.81)"/>
+  <use href="#tree" transform="translate(343 126) scale(.72)"/>
+  <use href="#tree" transform="translate(365 123) scale(.92)"/>
+  <use href="#tree" transform="translate(387 119) scale(.44)"/>
+  <path fill="#719950" d="m177 127 124 15 55-20-135-1Z"/>
+  <!-- Cottage -->
+  <g stroke="#314b3e" stroke-width="2.5" stroke-linejoin="round">
+    <path fill="#fff6d9" d="m231 93 25-38 39 45v34l-64-4Z"/>
+    <path fill="#ffe7ae" d="m287 93 43-8v41l-43 8Z"/>
+    <path fill="#d56640" d="m221 98 34-48 53 2 31 43-52 8-31-42-26 37Z"/>
+    <path fill="#ffebc8" d="M290 58V41h12v33Z"/>
+    <path fill="#bd5738" d="M288 42v-5h16v5Z"/>
+    <path d="M251 131v-26h13v26m-10-47h7v8h-7zm45 26 9-2v12l-9 2Zm17-3 8-2v12l-8 2Z" fill="#38656b"/>
+  </g>
+  <path d="M298 31q-16-6 0-13 13-8 0-14" fill="none" stroke="#fffef2" stroke-linecap="round" stroke-width="4"/>
+  <path fill="#fdf0bd" d="M251 132q-83 13-36 30 89 28-57 38h105q44-26-25-43-59-13 26-25Z"/>
+  <path fill="#679456" d="M0 120q136 16 197 80H0Zm480-6q-88 14-185 86h185Z"/>
+  <path fill="#477858" d="M0 151q67 1 148 49H0Zm480-4q-73 3-139 53h139Z"/>
+  <path d="M10 169q33-18 40-95m-8 48q1-18-22-36m22 34q20-10 35-41" fill="none" stroke="#35594a" stroke-width="8"/>
+  <path fill="#3b715c" d="M0 55q6-18 24-17 5-16 24-13 18 0 22 20 26-4 24 23 19 27-9 31-11 10-23 4-12 8-22-3-23 22-40 7Z"/>
+  <path fill="#568b62" d="M0 69q2-31 24-31 4-18 27-13 14 1 19 20 26-4 24 23-13 9-29 0-9 18-32 15Q7 90 0 69Z"/>
+  <g fill="#fff8d9">
+    <use href="#flower" x="56" y="164"/><use href="#flower" x="88" y="189"/><use href="#flower" x="120" y="161"/>
+    <use href="#flower" x="35" y="187"/><use href="#flower" x="418" y="172"/><use href="#flower" x="362" y="189"/>
+    <use href="#flower" x="458" y="149"/><use href="#flower" x="396" y="160"/><use href="#flower" x="137" y="187"/>
+    <circle cx="142" cy="141" r="2.5"/><circle cx="324" cy="159" r="2.5"/><circle cx="367" cy="144" r="2"/>
+  </g>
+  <g fill="#ffcb58">
+    <use href="#flower" x="454" y="179"/><use href="#flower" x="383" y="185"/><use href="#flower" x="77" y="175"/>
+    <use href="#flower" x="106" y="183"/><use href="#flower" x="83" y="149"/><use href="#flower" x="344" y="180"/>
+    <circle cx="160" cy="161" r="2"/><circle cx="430" cy="141" r="3"/><circle cx="315" cy="172" r="3"/>
+  </g>
+  <path filter="url(#grain)" opacity=".22" style="mix-blend-mode:multiply" d="M0 0h480v200H0z"/>
+</svg>

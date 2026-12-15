@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 580 300" fill="none" stroke="#222938" stroke-width="3.6" stroke-linejoin="round" stroke-linecap="round">
+  <defs>
+    <filter id="pen" x="-2%" y="-3%" width="104%" height="106%" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency=".062" numOctaves="3" result="paper"/>
+      <feDisplacementMap in="SourceGraphic" in2="paper" scale="2.3" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+  </defs>
+  <g filter="url(#pen)">
+    <!-- Paper plane and a looping flight path -->
+    <g stroke="#3764bb" stroke-width="2.6">
+      <path d="M15 137C52 143 95 99 71 92S56 148 131 79" stroke-dasharray="6 8"/>
+      <path fill="#fefefe" d="m94 56 89-29-35 56-18-17-14 12 1-15z"/>
+      <path fill="#93b6f5" d="m117 63 62-34-49 37-14 12z"/>
+      <path d="m130 66 42-31"/>
+    </g>
+    <path d="M47 58v15m-7-8 15-1m353 26 12-13m-6 27 18-4m-39-20 4-15" stroke="#4677d1" stroke-width="3.4"/>
+    <path d="M467 29q1 12 12 15-12 1-14 13-2-11-13-14 12-2 15-14ZM156 87q0 10 10 13-9 1-11 11-2-9-11-11 10-2 12-13Z" fill="#ffcf61" stroke-width="2.6"/>
+    <path d="M514 83h11m-6-5v11" stroke-width="2.7"/>
+    <path d="M23 254Q206 252 277 254T554 252M47 265l44 1m405-5 34 1m-382 6 23-1m235 4h40" stroke-width="2.7"/>
+    <path d="M91 253q145 9 414-1M180 263q128 8 227-2" stroke="#222938" stroke-width="6"/>
+
+    <!-- The reader -->
+    <path fill="#fffefa" d="M199 252c-20-7-12-44 1-63l24-26c-15-13-22-34-14-65l14-65q2-8 7-4l44 34q21-4 48 0l42-35q6-4 7 2l14 70q9 43-13 67c18 17 34 55 30 76q-3 11-24 12z"/>
+    <path fill="#ffdbab" stroke="none" d="m222 84 9-37 26 22q-19 4-35 15Zm116-15 23-23 11 36q-12-9-34-13Z"/>
+    <path d="M206 131q-28-14-48-8m49 18q-26-1-43 7m45 4-23 13m200-33q25-12 52-7m-50 17q28-1 45 7m-49 3 22 11" stroke-width="3"/>
+    <path d="m241 89 9-3m92-1 10 3" stroke-width="4"/>
+    <path d="m210 116 15 1m55 0q15-8 30 0m55-1 20-3" stroke-width="5"/>
+    <g fill="#fdfdfb" stroke-width="5">
+      <circle cx="253" cy="121" r="28"/>
+      <circle cx="338" cy="120" r="28.5"/>
+    </g>
+    <g fill="#222938" stroke="none">
+      <ellipse cx="258" cy="128" rx="5.6" ry="7.8"/>
+      <ellipse cx="333" cy="127" rx="5.6" ry="7.8"/>
+      <path d="M289 139q6-3 13-1 2 3-6 9-9-5-7-8"/>
+    </g>
+    <path d="M296 146q-1 10-10 7m10-7q1 10 10 7" stroke-width="2.7"/>
+    <path d="M224 151l-1 5m8-5-1 5m8-4-1 5m117-4-1 5m8-7-1 5m8-6-1 5" stroke="#ebaa78" stroke-width="3.5"/>
+
+    <!-- Open notebook -->
+    <path fill="#fffefa" d="m186 154 16-1q49-4 94 25 41-28 99-28l10 7-37 88-148-1z"/>
+    <path d="M212 157q43 4 75 21m19-1q33-18 78-21" stroke-width="1.7"/>
+    <path fill="#628fe2" d="M294 184c-25-14-79-27-117-25l26 94q46-2 84 12 8 4 16-1c36-11 69-13 86-12l25-95c-46-1-84 11-112 25z"/>
+    <path d="m287 186 2 76m14-77-2 76m-90-19 15 1m8 1 49 10m103-72-12 42" stroke-width="2.1"/>
+    <path d="M246 195q3 11 13 15-10 1-12 12-4-10-14-15 11-1 13-12Z" fill="#fff1b2" stroke-width="2.3"/>
+    <path d="m327 173-2 32 11-11 10 5-1-32z" fill="#ffcf61" stroke-width="2.7"/>
+    <path fill="#fffefa" d="M190 243c-25-7-30-42-7-49 17-5 37 6 28 28-4 11-8 20-21 21Zm211-1c26-7 30-40 10-48-18-7-34 7-28 27 5 15 9 21 18 21Z"/>
+    <path d="m212 207-9-2m8 13-10-3m182-9 9-2m-9 13 10-3" stroke-width="2.8"/>
+
+    <!-- Coffee and a stack of well-used books -->
+    <path fill="#ffcf65" d="M40 227q-4 14 2 26l126-1q12-11 2-24Z"/>
+    <path fill="#fffefa" d="M42 233l103-1q-5 8 1 16l-104 1q-4-7 0-16Z" stroke-width="2.2"/>
+    <path fill="#93b1ea" d="M57 204q-11 10-1 24l128-2q-8-13-3-24Z"/>
+    <path fill="#fffefa" d="m73 210 106-2 3 13-110 1q-9-7 1-12Z" stroke-width="2.4"/>
+    <path d="m77 216 46-1m-68 25h79m-47 4 30-1m39-10v14m5-13v13" stroke-width="1.5"/>
+    <path d="M69 162c-31-14-35 28 4 27" stroke-width="12"/>
+    <path d="M68 162c-28-13-33 26 6 27" stroke="#fffefa" stroke-width="5"/>
+    <path fill="#fffefa" d="M63 153q38-8 75-3 0 46-16 52l-39 1q-18-7-20-50Z"/>
+    <path d="M68 157q30 5 65-2" stroke-width="2.6"/>
+    <path d="M106 130c-12-15 14-18 1-32m15 36c-8-9 12-12 3-23" stroke-width="2.4"/>
+    <path fill="#3965b7" stroke="none" d="M93 177c-3-11 9-12 12-4 4-10 17-6 12 4l-12 12Z"/>
+
+    <!-- Desk plant -->
+    <g stroke-width="3">
+      <path fill="#9ab5ec" d="M477 192c-39-9-47-35-46-56q38 9 46 56Zm9 2q-1-62 58-67c-5 37-28 54-58 67Z"/>
+      <path fill="#5887d8" d="M478 166c-26-21-18-55 11-77 18 29 13 59-11 77Z"/>
+      <path d="M482 207q-11-40 4-93m-9 85-32-44m38 47q14-32 43-57" stroke-width="2.4"/>
+      <path d="m442 192 79-1-9 54q-2 8-10 8l-44-1q-9-1-9-8Z" fill="#ffda89"/>
+      <path fill="#fffefa" d="M439 189q40-3 84-1l-1 14-82 1Z"/>
+      <path d="M455 212l3 28m6-27 3 30m6-30 2 30m9-30v29m10-29-1 29m11-29-2 27" stroke-width="1.8"/>
+    </g>
+  </g>
+</svg>
