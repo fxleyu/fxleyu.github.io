@@ -1,0 +1,24 @@
+{% if entry.cover %}
+    <img class="book-jacket" src="{{ book.coverUrl | relative_url | escape }}" width="160" height="224" alt=""{% if include.lazy %} loading="lazy"{% endif %}>
+{% else %}
+    <div class="book-jacket book-print paper-{{ entry.color }}" aria-hidden="true">
+        <span class="book-print-label">FXLEYU　/　{{ entry.category | escape }}</span>
+        <span class="book-print-name">{{ book.title | escape }}</span>
+        <svg viewBox="0 0 160 100" fill="none" stroke="currentColor" stroke-width="1.4">
+        {% case entry.motif %}
+        {% when 0 %}
+            <circle cx="49" cy="28" r="22" fill="var(--spot)" stroke="none"/>
+            {% for n in (0..10) %}<path d="M-20 55Q30 14 85 48T180 34" transform="translate(0 {{ n | times: 5 }})"/>{% endfor %}
+        {% when 1 %}
+            <circle cx="103" cy="44" r="33" fill="var(--spot)" stroke="none"/>
+            {% for n in (0..11) %}<ellipse cx="{{ n | times: 7 | plus: 41 }}" cy="48" rx="24" ry="42"/>{% endfor %}
+        {% when 2 %}
+            <rect x="53" y="16" width="56" height="56" fill="var(--spot)" stroke="none"/>
+            {% for n in (0..10) %}<path d="M-8 90L47 4l60 86Z" transform="translate({{ n | times: 7 }} 0)"/>{% endfor %}
+        {% else %}
+            <circle cx="76" cy="43" r="34" fill="var(--spot)" stroke="none"/>
+            {% for n in (0..8) %}<rect x="44" y="15" width="70" height="70" transform="rotate({{ n | times: 10 }} 79 50)"/>{% endfor %}
+        {% endcase %}
+        </svg>
+    </div>
+{% endif %}

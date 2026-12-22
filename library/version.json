@@ -1,0 +1,5 @@
+---
+layout: null
+permalink: /library/version.json
+---
+{"version":{{ site.data.library.version | jsonify }}}

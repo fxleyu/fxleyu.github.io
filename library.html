@@ -1,0 +1,98 @@
+---
+layout: default
+title: 个人图书馆
+permalink: /library/
+description: 风雪乐雨的公开书架，浏览藏书、阅读状态、豆瓣评分和相关文章。
+---
+{% assign books = site.data.library.books %}
+<div class="apple-library bookshelf" id="bookshelf" data-version="{{ site.data.library.version | escape }}" data-catalog="{{ '/library/catalog.json' | relative_url }}">
+    <header class="interior-heading">
+        <h1>个人图书馆</h1><p class="archive-range" lang="en">Books</p>
+    </header>
+
+    <div class="apple-library-grid">
+        <aside class="apple-library-sidebar" aria-label="浏览藏书">
+            <div class="library-filters">
+                <h2>阅读状态</h2>
+                <div class="archive-primary-topics" role="group" aria-label="阅读状态" data-controls hidden>
+                    <button class="topic-tag is-active" aria-pressed="true" data-status="">全部 <span>{{ books.size }}</span></button>
+                    {% for status in site.data.shelf.statuses %}
+                        {% assign count = books | where: 'status', status[0] | size %}
+                        {% if count > 0 %}
+                        <button class="topic-tag" aria-pressed="false" data-status="{{ status[0] }}">{{ status[1] }} <span>{{ count }}</span></button>
+                        {% endif %}
+                    {% endfor %}
+                </div>
+                <label class="shelf-filter" data-controls hidden>
+                    <span class="interior-sr-only">分类</span>
+                    <select id="shelf-category">
+                        <option value="">按分类查找</option>
+                        {% for category in site.data.shelf.categories %}
+                        <option value="{{ category | escape }}">{{ category | escape }}</option>
+                        {% endfor %}
+                    </select>
+                </label>
+                <noscript>
+                    <p>全部 {{ books.size }} 本</p>
+                    {% for status in site.data.shelf.statuses %}
+                    {% assign count = books | where: 'status', status[0] | size %}
+                    {% if count > 0 %}<p>{{ status[1] }} {{ count }} 本</p>{% endif %}
+                    {% endfor %}
+                </noscript>
+            </div>
+            <p class="shelf-origin">初始书目与状态取自 2019 年<br><a href="{{ '/2019/07/11/the-private-library/' | relative_url }}">《我的私人图书馆》</a></p>
+        </aside>
+        <section class="apple-library-main" aria-label="公开书架">
+            <div class="shelf-tools" data-controls hidden>
+                <label class="shelf-search">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.8" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.2"/><path d="m16 16 5 5"/></svg>
+                    <input id="shelf-query" type="search" autocomplete="off" aria-label="搜索书名、作者、ISBN、简介和文章" placeholder="搜索书名、作者、ISBN">
+                </label>
+                <label class="shelf-sort">
+                    <span class="interior-sr-only">排序</span>
+                    <select id="shelf-sort">
+                        <option value="recent">最近收录</option>
+                        <option value="rating">豆瓣高分</option>
+                        <option value="title">按书名</option>
+                    </select>
+                </label>
+                <div class="shelf-views" role="group" aria-label="书架视图">
+                    <button data-view="grid" aria-label="网格视图" title="网格视图" aria-pressed="true">
+                        <svg width="18" height="18" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M1 1h6v6H1zM9 1h6v6H9zM1 9h6v6H1zM9 9h6v6H9z"/></svg>
+                    </button>
+                    <button data-view="list" aria-label="列表视图" title="列表视图" aria-pressed="false">
+                        <svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M1 3h14M1 8h14M1 13h14"/></svg>
+                    </button>
+                </div>
+            </div>
+            <p id="shelf-warning" hidden>书目索引暂时不可用，仍可浏览藏书和查看详情。</p>
+            <div class="shelf-count" hidden>
+                <span id="shelf-count" role="status"></span>
+                <button id="shelf-reset" type="button">清除筛选</button>
+            </div>
+            <div id="shelf-results" class="shelf-results">
+            {% for book in books %}
+                {% assign entry = site.data.shelf.entries[book.slug] %}
+                {% assign detail = '/library/b/' | append: book.slug | append: '/' | relative_url %}
+                <article class="shelf-book" data-slug="{{ book.slug | escape }}">
+                    <a class="shelf-detail" href="{{ detail | escape }}">
+                        {% if forloop.index > 4 %}{% include book-jacket.html lazy=true %}{% else %}{% include book-jacket.html %}{% endif %}
+                        <div class="shelf-info">
+                            <h2>{{ book.title | escape }}</h2>
+                            <p>{% if book.author != '' %}{{ book.author | escape }}{% else %}{{ entry.category | escape }}{% endif %}</p>
+                            <p class="shelf-meta">{% if book.doubanRating != nil %}<span title="豆瓣评分核对日期 {{ book.ratingUpdatedAt | slice: 0, 10 | escape }}">豆瓣 {{ entry.rating | escape }}</span>{% else %}暂无评分{% endif %}<i aria-hidden="true">·</i>{{ entry.status }}</p>
+                            {% if book.publisher != '' or book.isbn != '' %}<p class="shelf-edition">{{ book.publisher | escape }} {% if book.isbn != '' %}ISBN {{ book.isbn | escape }}{% endif %}</p>{% endif %}
+                        </div>
+                    </a>
+                    {% if entry.article != '' %}<a class="shelf-article" href="{{ entry.article | relative_url | escape }}">{{ entry.articleTitle | escape }}</a>{% endif %}
+                </article>
+            {% endfor %}
+            </div>
+            {% if books.size == 0 %}<p>书架上还没有公开藏书。</p>{% endif %}
+        </section>
+    </div>
+    <footer class="shelf-foot">
+        <span>示意书封由本站绘制或排版。豆瓣评分来自网页快照，可能与实时分数不同。</span>
+        <a href="#main-content">回到顶部 ↑</a>
+    </footer>
+</div>

@@ -15,6 +15,7 @@
         <ul class="site-nav-links" id="site-nav-links">
             <li><a href="{{ site.baseurl }}/"{% if page.name == 'index.html' or page.layout == 'post' %} aria-current="page"{% endif %}>文章</a></li>
             <li><a href="{{ archive_page.url | relative_url }}"{% if page.url == archive_page.url %} aria-current="page"{% endif %}>归档</a></li>
+            <li><a href="{{ '/library/' | relative_url }}"{% if page.url == '/library/' %} aria-current="page"{% elsif page.layout == 'book' %} aria-current="location"{% endif %}>个人图书馆</a></li>
             {% for section in sections %}
                 {% if section.url == about_page.url or section.url == '/self-portrayal/' %}{% continue %}{% endif %}
                 {% assign extension = section.name | split: '.' | last %}

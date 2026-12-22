@@ -8,6 +8,7 @@ const entries = [
   'assets/css/site.css',
   'assets/js/site.js',
   'assets/js/archive.js',
+  'assets/js/library.js',
   'assets/js/snackbar.js',
   'assets/js/sw-registration.js'
 ];

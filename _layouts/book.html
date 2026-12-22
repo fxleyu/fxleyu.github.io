@@ -1,0 +1,29 @@
+---
+layout: default
+---
+{% assign book = page.book %}
+{% assign entry = site.data.shelf.entries[book.slug] %}
+<article class="apple-library bookshelf book-page">
+    <a class="interior-back" href="{{ '/library/' | relative_url }}">← 返回个人图书馆</a>
+    <div class="book-profile">
+        {% include book-jacket.html %}
+        <div>
+            <p class="interior-kicker">{{ entry.category | escape }}　·　{{ entry.status }}</p>
+            <h1>{{ book.title | escape }}</h1>
+            {% if book.author != '' %}<p class="book-byline">{{ book.author | escape }}</p>{% endif %}
+            <dl>
+                {% if book.publisher != '' %}<dt>出版社</dt><dd>{{ book.publisher | escape }}</dd>{% endif %}
+                {% if book.publishedDate != '' %}<dt>出版日期</dt><dd>{{ book.publishedDate | escape }}</dd>{% endif %}
+                {% if book.isbn != '' %}<dt>ISBN</dt><dd>{{ book.isbn | escape }}</dd>{% endif %}
+                <dt>豆瓣评分</dt>
+                <dd>
+                    {% if book.doubanRating != nil %}<strong>{{ entry.rating | escape }}</strong><span>　{{ book.ratingUpdatedAt | slice: 0, 10 | escape }} 核对网页快照</span>{% else %}暂无评分{% endif %}
+                    {% if book.doubanUrl != '' %}<a href="{{ book.doubanUrl | escape }}" rel="noopener noreferrer" target="_blank">豆瓣条目 ↗</a>{% endif %}
+                </dd>
+            </dl>
+            {% if book.description != '' %}<h2>图书简介</h2><p class="book-text">{{ book.description | escape }}</p>{% endif %}
+            {% if book.review != '' %}<h2>读后感</h2><p class="book-text">{{ book.review | escape }}</p>{% endif %}
+            {% if entry.article != '' %}<h2>相关文章</h2><a href="{{ entry.article | relative_url | escape }}">{{ entry.articleTitle | escape }} →</a>{% endif %}
+        </div>
+    </div>
+</article>

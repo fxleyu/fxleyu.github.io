@@ -1,0 +1,5 @@
+---
+layout: null
+permalink: /library/catalog.json
+---
+{{ site.data.library | jsonify }}

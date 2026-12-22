@@ -81,9 +81,19 @@ npm run check          # 验证构建行为，并核对提交的资源产物是�
 | 新文章与配图同步脚本 | `scripts/posts.mjs` |
 | 离线缓存入口 | `sw.js` |
 
-修改源码后运行 `npm run build` 和 `npm run check`。`assets/dist/` 中的五个压缩资源与源码一同提交；CI 会先校验这些产物与源码一致，再构建站点。脚本只监听资源输入，输出内容未变时不重写文件，避免生成文件触发循环重建。`sw.js` 保持根路径，随 Jekyll 原样复制。
+修改源码后运行 `npm run build` 和 `npm run check`。`assets/dist/` 中的六个压缩资源与源码一同提交；CI 会先校验这些产物与源码一致，再构建站点。脚本只监听资源输入，输出内容未变时不重写文件，避免生成文件触发循环重建。`sw.js` 保持根路径，随 Jekyll 原样复制。
 
 请保留文章 front matter、现有时区及 `permalink: pretty` 的地址语义，检查52篇历史文章和 `/page2/` 的链接兼容后再调整相关配置。构建目录 `_site/` 与本地依赖不会提交。
+
+## 个人图书馆
+
+浏览 `/library/` 可按状态和类别筛选公开书目。每个版本都有独立的 `/library/b/<slug>/` 详情，关闭 JavaScript 后仍能浏览全部书目和文章链接。页面在本机匹配搜索词，浏览器后退会保留条件。独立书目索引不修改博客原有的文章搜索。
+
+- 本地构建和 PR 使用 `_data/library.json`。生产构建从已核验的公开快照生成 `/library/catalog.json` 和 `/library/version.json`。书目顺序即默认收录顺序，已发布的 slug 需要保持稳定。不要把私人记录、照片或凭据放在这个仓库中。
+- `_plugins/library.rb` 校验公开字段、链接和唯一标识，生成静态详情页。评分必须同时提供豆瓣图书条目和核对日期，缺失用 `null`。书封可选用本站图片，未提供或不存在时自动生成排版书封。
+- 公共样本来自 [2019 年的藏书记录](/_posts/2019/2019-07-11-the-private-library/2019-07-11-the-private-library.md)。保留原文的“未读”和“挂起”，《软技能》状态未确认。作者、出版信息与评分按书目所链豆瓣条目网页快照整理，日期表示核对日。原文的个人评分不会写入豆瓣分数。《TCP/IP 协议族》的作者另经[清华大学出版社](https://www.tup.com.cn/booksCenter/book_01987001.html)核对。
+- 《好学的 C++》和《Spring 入门经典》的参考版本分别见[图灵图书目录](https://www.ituring.com.cn/html/office/book/%E5%9B%BE%E7%81%B5%E5%9B%BE%E4%B9%A6%E7%9B%AE%E5%BD%95.pdf#page=31)和[天珑书目](https://www.tenlong.com.tw/products/9787302412489?list_name=sp)。两本书尚待确认藏书版次，故将参考 ISBN 留在说明中，避免自动合并。
+- 修改模板后运行 `npm run build` 并检查 `_site/library/`。交互、排序、索引一致性和离线缓存边界由 `npm run check` 覆盖。
 
 ## 只用一个 Markdown 文件新增内容
 

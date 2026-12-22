@@ -11,6 +11,10 @@
 <script src="{{ '/assets/dist/archive.min.js' | prepend: site.baseurl }}" defer></script>
 {% endif %}
 
+{% if page.url == '/library/' %}
+<script src="{{ '/assets/dist/library.min.js' | relative_url }}" defer></script>
+{% endif %}
+
 {% if site.service-worker %}
 <script src="{{ '/assets/dist/snackbar.min.js' | prepend: site.baseurl }}" defer></script>
 <script src="{{ '/assets/dist/sw-registration.min.js' | prepend: site.baseurl }}" defer></script>
