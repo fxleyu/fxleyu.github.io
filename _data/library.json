@@ -1,73 +1,85 @@
 {
-  "version": "books-2019-v1",
+  "version": "286adeab015c9fc8d0a02a4c77b1f28b5fd5514c46c3c07eeeb2a5e9f2f3f9e1",
   "books": [
     {
       "slug": "douban-30333919",
       "title": "架构整洁之道",
-      "author": "Robert C. Martin",
+      "author": "【美】Robert C. Martin（罗伯特 C. 马丁）",
       "publisher": "电子工业出版社",
-      "publishedDate": "2018-09",
+      "publishedDate": "2018-9",
       "isbn": "9787121347962",
-      "category": "技术",
+      "category": "软件工程/架构设计",
       "status": "finished",
-      "description": "从函数、类到组件，Robert C. Martin 讨论软件边界如何划分，以及依赖关系会怎样影响系统日后的修改成本。",
-      "coverUrl": "/img/library/30333919.svg",
+      "description": "一本讲述如何构建可维护、可演进的软件架构的实践指南，重点讨论整洁架构、依赖关系与设计原则。",
+      "coverUrl": "/library/covers/51d03a784fc7dc85413c9dba4e6bbdb866a5c70a333156b9068c00ac49ed571a.jpg",
       "doubanUrl": "https://book.douban.com/subject/30333919/",
-      "doubanRating": 8.7,
+      "doubanRating": 8.6,
       "ratingUpdatedAt": "2026-12-23",
       "review": "",
-      "articleUrl": "/2020/05/16/learn-clean-architecture/"
+      "articleUrl": "/2020/05/16/learn-clean-architecture/",
+      "medium": "paper",
+      "location": "",
+      "notes": []
     },
     {
       "slug": "douban-25985021",
       "title": "人类简史",
-      "author": "尤瓦尔·赫拉利",
-      "publisher": "中信出版社",
-      "publishedDate": "2014-11",
-      "isbn": "9787508647357",
+      "author": "[以色列]尤瓦尔·赫拉利",
+      "publisher": "中信出版集团",
+      "publishedDate": "2017-2",
+      "isbn": "9787508660752",
       "category": "历史学",
       "status": "finished",
-      "description": "赫拉利沿着认知、农业与科学三场革命，讲述智人如何从小群体走向大规模协作，逐渐改变地球上的生活。",
-      "coverUrl": "/img/library/25985021.svg",
-      "doubanUrl": "https://book.douban.com/subject/25985021/",
-      "doubanRating": 9.1,
+      "description": "",
+      "coverUrl": "/library/covers/092494c5cc95a18293940b103cb8aed7682a40e9dc1e59060d0bb2f742c4fce7.jpg",
+      "doubanUrl": "https://book.douban.com/subject/36077941/",
+      "doubanRating": 9.2,
       "ratingUpdatedAt": "2026-12-23",
       "review": "",
-      "articleUrl": ""
+      "articleUrl": "",
+      "medium": "paper",
+      "location": "",
+      "notes": []
     },
     {
       "slug": "douban-26148763",
       "title": "计算的本质",
-      "author": "Tom Stuart",
+      "author": "[英] Tom Stuart",
       "publisher": "人民邮电出版社",
       "publishedDate": "2014-11",
       "isbn": "9787115361547",
       "category": "技术",
       "status": "unread",
-      "description": "Tom Stuart 用 Ruby 写出能运行的例子，从程序的执行规则一路讲到自动机和 λ 演算，追问计算机究竟能算什么。",
-      "coverUrl": "/img/library/26148763.svg",
+      "description": "《计算的本质：深入剖析程序和计算机》借助Ruby全面介绍计算理论和编程语言的设计。作者注重实用性，不仅尽量抛开复杂难懂的数学符号，而且特别选用简单快捷的编程语言Ruby，在读者熟知的背景知识下，以明晰的可工作代码阐明形式语义、自动机理论，以及通过lambda演算进行函数式编程等计算机科学知识，并为让其自行探索做足准备。\n本书适合计算机科学系学生，以及熟知现代编程语言，想要系统地学习计算机科学知识的程序员、软件工程师阅读参考。",
+      "coverUrl": "/library/covers/01f123ad7ce7e3c9dddf8bcf6e1d24ea4f36523d32af16e69f557f83a1d8d37f.jpg",
       "doubanUrl": "https://book.douban.com/subject/26148763/",
       "doubanRating": 8.8,
       "ratingUpdatedAt": "2026-12-23",
       "review": "",
-      "articleUrl": ""
+      "articleUrl": "",
+      "medium": "paper",
+      "location": "",
+      "notes": []
     },
     {
       "slug": "douban-1012611",
       "title": "乌合之众",
-      "author": "古斯塔夫·勒庞",
+      "author": "[法] 古斯塔夫·勒庞",
       "publisher": "中央编译出版社",
       "publishedDate": "2005-01",
       "isbn": "9787801093660",
-      "category": "社会学",
+      "category": "心理学/社会心理学",
       "status": "paused",
-      "description": "勒庞讨论个体进入群体后，判断与行为会发生哪些变化，以及情绪如何在人群中传播。",
+      "description": "研究群体心理及其行为特征的经典著作。",
       "coverUrl": "/img/library/1012611.svg",
       "doubanUrl": "https://book.douban.com/subject/1012611/",
       "doubanRating": 8.1,
       "ratingUpdatedAt": "2026-12-23",
       "review": "",
-      "articleUrl": ""
+      "articleUrl": "",
+      "medium": "paper",
+      "location": "",
+      "notes": []
     },
     {
       "slug": "douban-26943161",
@@ -84,58 +96,70 @@
       "doubanRating": 8.4,
       "ratingUpdatedAt": "2026-12-23",
       "review": "",
-      "articleUrl": ""
+      "articleUrl": "",
+      "medium": "paper",
+      "location": "",
+      "notes": []
     },
     {
       "slug": "douban-26835090",
       "title": "软技能",
-      "author": "John Z. Sonmez",
+      "author": "[美] John Z. Sonmez",
       "publisher": "人民邮电出版社",
-      "publishedDate": "2016-07",
+      "publishedDate": "2016-7",
       "isbn": "9787115429476",
-      "category": "自我管理",
+      "category": "软件开发 / 职场成长",
       "status": "unknown",
-      "description": "副标题　代码之外的生存指南",
-      "coverUrl": "",
+      "description": "这是一本真正从“人”（而非技术也非管理）的角度关注软件开发人员自身发展的书。书中论述的内容既涉及生活习惯，又包括思维方式，凸显技术中“人”的因素，全面讲解软件行业从业人员所需知道的所有“软技能”。\n本书聚焦于软件开发人员生活的方方面面，从揭秘面试的流程到精耕细作出一份杀手级简历，从创建大受欢迎的博客到打造你，从提高自己工作效率到与如何与“拖延症”做斗争，甚至包括如何投资不动产，如何关注自己的健康。全书分为职业篇、自我营销篇、学习篇、生产力篇、理财篇、健身篇、精神篇等七篇，概括了软件行业从业人员所需的“软技能”。\n通过阅读本书，软件工程人员、编程人员和其他技术人员能够积极思考自己的职业生涯，丰富自己的生活，让自己更接近成功。",
+      "coverUrl": "/library/covers/6b6225105a37c11487b5347d8fb9a07f7cf8e210c4c3ddbb0b044c9366a9c7d9.jpg",
       "doubanUrl": "https://book.douban.com/subject/26835090/",
       "doubanRating": 8,
       "ratingUpdatedAt": "2026-12-23",
       "review": "",
-      "articleUrl": ""
+      "articleUrl": "",
+      "medium": "paper",
+      "location": "",
+      "notes": []
     },
     {
       "slug": "douban-21323941",
       "title": "具体数学",
-      "author": "Ronald L. Graham / Oren Patashnik / Donald E. Knuth",
+      "author": "Ronald L.Graham / Oren Patashnik / Donald E.Knuth",
       "publisher": "人民邮电出版社",
-      "publishedDate": "2013-04-01",
+      "publishedDate": "2013-4-1",
       "isbn": "9787115308108",
-      "category": "数学",
+      "category": "数学 / 计算机科学",
       "status": "paused",
-      "description": "通过求和、取整、数论、母函数和离散概率等问题，介绍计算机科学中常用的数学推导方法。",
-      "coverUrl": "",
+      "description": "本书介绍了计算机的数学基础，内容涉及求和、取整函数、数论、二项式系数、特殊数、母函数（发生函数）、离散概率、渐近等等，面向从事计算机科学、计算数学、计算技术诸方面工作的人员，以及高等院校相关专业的师生。",
+      "coverUrl": "/library/covers/730ecf07aa72899ef80f4f3c778124a789c47335aaedcb584a15a65566b994ba.jpg",
       "doubanUrl": "https://book.douban.com/subject/21323941/",
       "doubanRating": 9.6,
       "ratingUpdatedAt": "2026-12-23",
       "review": "",
-      "articleUrl": ""
+      "articleUrl": "",
+      "medium": "paper",
+      "location": "",
+      "notes": []
     },
     {
       "slug": "douban-20432061",
-      "title": "算法导论",
-      "author": "Thomas H. Cormen / Charles E. Leiserson / Ronald L. Rivest / Clifford Stein",
+      "title": "算法导论（原书第3版）",
+      "author": "Thomas H.Cormen / Charles E.Leiserson / Ronald L.Rivest / Clifford Stein",
       "publisher": "机械工业出版社",
       "publishedDate": "2012-12",
       "isbn": "9787111407010",
-      "category": "算法",
+      "category": "计算机科学 / 算法",
       "status": "paused",
-      "description": "从算法的描述与分析出发，结合伪代码和练习，讨论如何为具体问题选择合适的数据结构和算法。",
-      "coverUrl": "",
+      "description": "在有关算法的书中，有一些叙述非常严谨，但不够全面；另一些涉及了大量的题材，但又缺乏严谨性。本书将严谨性和全面性融为一体，深入讨论各类算法，并着力使这些算法的设计和分析能为各个层次的读者接受。全书各章自成体系，可以作为独立的学习单元；算法以英语和伪代码的形式描述，具备初步程序设计经验的人就能看懂；说明和解释力求浅显易懂，不失深度和数学严谨性。\n全书选材经典、内容丰富、结构合理、逻辑清晰，对本科生的数据结构课程和研究生的算法课程都是非常实用的教材，在IT专业人员的职业生涯中，本书也是一本案头必备的参考书或工程实践手册。\n第3版的主要变化：\n新增了van Emde Boas树和多线程算法，并且将矩阵基础移至附录。\n修订了递归式（现在称为“分治策略”）那一章的内容，更广泛地覆盖分治法。\n移除两章很少讲授的内容：二项堆和排序网络。\n修订了动态规划和贪心算法相关内容。\n流网络相关材料现在基于边上的全部流。\n由于关于矩阵基础和Strassen算法的材料移到了其他章，矩阵运算这一章的内容所占篇幅更小。\n修改了对Knuth-Morris-Pratt字符串匹配算法的讨论。\n新增100道练习和28道思考题，还更新并补充了参考文献。",
+      "coverUrl": "/library/covers/a29a75eb8c528b6b964e01ec5a221f01bcc14a5f9b892e738efaf9cdaea1b096.jpg",
       "doubanUrl": "https://book.douban.com/subject/20432061/",
       "doubanRating": 9.3,
       "ratingUpdatedAt": "2026-12-23",
       "review": "",
-      "articleUrl": ""
+      "articleUrl": "",
+      "medium": "paper",
+      "location": "",
+      "notes": []
     },
     {
       "slug": "douban-5377669",
@@ -144,15 +168,18 @@
       "publisher": "人民邮电出版社",
       "publishedDate": "2010-12-10",
       "isbn": "9787115241009",
-      "category": "数据挖掘",
+      "category": "计算机",
       "status": "unread",
-      "description": "",
-      "coverUrl": "",
+      "description": "本书全面介绍了数据挖掘，涵盖了五个主题：数据、分类、关联分析、聚类和异常检测。除异常检测外，每个主题都有两章。前一章涵盖基本概念、代表性算法和评估技术，而后一章讨论高级概念和算法。这样读者在透彻地理解数据挖掘的基础的同时，还能够了解更多重要的高级主题。\n本书是明尼苏达大学和密歇根州立大学数据挖掘课程的教材，由于独具特色，正式出版之前就已经被斯坦福大学、得克萨斯大学奥斯汀分校等众多名校采用。\n本书特色\n 与许多其他同类图书不同，本书将重点放在如何用数据挖掘知识解决各种实际问题。\n 只要求具备很少的预备知识——不需要数据库背景，只需要很少的统计学或数学背景知识。\n 书中包含大量的图表、综合示例和丰富的习题，并且使用示例、关键算法的简洁描述和习题，尽可能直接地聚焦于数据挖掘的主要概念。\n 教辅内容极为丰富，包括课程幻灯片、学生课题建议、数据挖掘资源（如数据挖掘算法和数据集）、联机指南（使用实际的数据集和数据分析软件，为本书介绍的部分数据挖掘技术提供例子讲解）。\n 向采用本书作为教材的教师提供习题解答。",
+      "coverUrl": "/library/covers/72dfab1c79e3d3f1fa953eae9bd65d41184ec9c7fdc1bcd26e0aa002cae99a3a.jpg",
       "doubanUrl": "https://book.douban.com/subject/5377669/",
       "doubanRating": 8.1,
       "ratingUpdatedAt": "2026-12-23",
       "review": "",
-      "articleUrl": ""
+      "articleUrl": "",
+      "medium": "paper",
+      "location": "",
+      "notes": []
     },
     {
       "slug": "douban-24381562",
@@ -169,7 +196,10 @@
       "doubanRating": 6.5,
       "ratingUpdatedAt": "2026-12-23",
       "review": "",
-      "articleUrl": ""
+      "articleUrl": "",
+      "medium": "paper",
+      "location": "",
+      "notes": []
     },
     {
       "slug": "douban-26320485",
@@ -186,7 +216,10 @@
       "doubanRating": 7.9,
       "ratingUpdatedAt": "2026-12-23",
       "review": "",
-      "articleUrl": ""
+      "articleUrl": "",
+      "medium": "paper",
+      "location": "",
+      "notes": []
     },
     {
       "slug": "douban-1219002",
@@ -203,7 +236,10 @@
       "doubanRating": null,
       "ratingUpdatedAt": "",
       "review": "",
-      "articleUrl": ""
+      "articleUrl": "",
+      "medium": "paper",
+      "location": "",
+      "notes": []
     },
     {
       "slug": "douban-7063668",
@@ -220,7 +256,10 @@
       "doubanRating": null,
       "ratingUpdatedAt": "",
       "review": "",
-      "articleUrl": ""
+      "articleUrl": "",
+      "medium": "paper",
+      "location": "",
+      "notes": []
     },
     {
       "slug": "douban-1801180",
@@ -237,7 +276,10 @@
       "doubanRating": 7.7,
       "ratingUpdatedAt": "2026-12-23",
       "review": "",
-      "articleUrl": ""
+      "articleUrl": "",
+      "medium": "paper",
+      "location": "",
+      "notes": []
     },
     {
       "slug": "douban-2130190",
@@ -254,7 +296,10 @@
       "doubanRating": 9,
       "ratingUpdatedAt": "2026-12-23",
       "review": "",
-      "articleUrl": "/2017/01/11/explore-java-concurrency/"
+      "articleUrl": "/2017/01/11/explore-java-concurrency/",
+      "medium": "paper",
+      "location": "",
+      "notes": []
     },
     {
       "slug": "douban-3360807",
@@ -271,7 +316,10 @@
       "doubanRating": 9.1,
       "ratingUpdatedAt": "2026-12-23",
       "review": "",
-      "articleUrl": ""
+      "articleUrl": "",
+      "medium": "paper",
+      "location": "",
+      "notes": []
     },
     {
       "slug": "douban-25828043",
@@ -288,7 +336,10 @@
       "doubanRating": 8,
       "ratingUpdatedAt": "2026-12-23",
       "review": "",
-      "articleUrl": ""
+      "articleUrl": "",
+      "medium": "paper",
+      "location": "",
+      "notes": []
     },
     {
       "slug": "douban-26652876",
@@ -305,7 +356,10 @@
       "doubanRating": null,
       "ratingUpdatedAt": "",
       "review": "",
-      "articleUrl": ""
+      "articleUrl": "",
+      "medium": "paper",
+      "location": "",
+      "notes": []
     },
     {
       "slug": "douban-25880219",
@@ -322,7 +376,10 @@
       "doubanRating": 6.3,
       "ratingUpdatedAt": "2026-12-23",
       "review": "",
-      "articleUrl": ""
+      "articleUrl": "",
+      "medium": "paper",
+      "location": "",
+      "notes": []
     },
     {
       "slug": "douban-25880388",
@@ -339,7 +396,10 @@
       "doubanRating": 7,
       "ratingUpdatedAt": "2026-12-23",
       "review": "",
-      "articleUrl": ""
+      "articleUrl": "",
+      "medium": "paper",
+      "location": "",
+      "notes": []
     },
     {
       "slug": "douban-26005630",
@@ -356,7 +416,10 @@
       "doubanRating": 6.7,
       "ratingUpdatedAt": "2026-12-23",
       "review": "",
-      "articleUrl": ""
+      "articleUrl": "",
+      "medium": "paper",
+      "location": "",
+      "notes": []
     },
     {
       "slug": "douban-3519374",
@@ -373,7 +436,10 @@
       "doubanRating": 6.7,
       "ratingUpdatedAt": "2026-12-23",
       "review": "",
-      "articleUrl": ""
+      "articleUrl": "",
+      "medium": "paper",
+      "location": "",
+      "notes": []
     },
     {
       "slug": "douban-25980976",
@@ -390,7 +456,10 @@
       "doubanRating": 6.6,
       "ratingUpdatedAt": "2026-12-23",
       "review": "",
-      "articleUrl": ""
+      "articleUrl": "",
+      "medium": "paper",
+      "location": "",
+      "notes": []
     },
     {
       "slug": "douban-6902972",
@@ -407,7 +476,10 @@
       "doubanRating": 6.8,
       "ratingUpdatedAt": "2026-12-23",
       "review": "",
-      "articleUrl": ""
+      "articleUrl": "",
+      "medium": "paper",
+      "location": "",
+      "notes": []
     },
     {
       "slug": "douban-10793952",
@@ -424,7 +496,10 @@
       "doubanRating": null,
       "ratingUpdatedAt": "",
       "review": "",
-      "articleUrl": ""
+      "articleUrl": "",
+      "medium": "paper",
+      "location": "",
+      "notes": []
     },
     {
       "slug": "douban-26410861",
@@ -441,7 +516,10 @@
       "doubanRating": 7.6,
       "ratingUpdatedAt": "2026-12-23",
       "review": "",
-      "articleUrl": ""
+      "articleUrl": "",
+      "medium": "paper",
+      "location": "",
+      "notes": []
     },
     {
       "slug": "douban-5387402",
@@ -458,7 +536,10 @@
       "doubanRating": 8.7,
       "ratingUpdatedAt": "2026-12-23",
       "review": "",
-      "articleUrl": ""
+      "articleUrl": "",
+      "medium": "paper",
+      "location": "",
+      "notes": []
     },
     {
       "slug": "douban-3227098",
@@ -475,7 +556,10 @@
       "doubanRating": 9.1,
       "ratingUpdatedAt": "2026-12-23",
       "review": "",
-      "articleUrl": ""
+      "articleUrl": "",
+      "medium": "paper",
+      "location": "",
+      "notes": []
     },
     {
       "slug": "douban-6124333",
@@ -492,7 +576,10 @@
       "doubanRating": 8.2,
       "ratingUpdatedAt": "2026-12-23",
       "review": "",
-      "articleUrl": ""
+      "articleUrl": "",
+      "medium": "paper",
+      "location": "",
+      "notes": []
     },
     {
       "slug": "douban-4262627",
@@ -509,7 +596,10 @@
       "doubanRating": 9,
       "ratingUpdatedAt": "2026-12-23",
       "review": "",
-      "articleUrl": ""
+      "articleUrl": "",
+      "medium": "paper",
+      "location": "",
+      "notes": []
     },
     {
       "slug": "douban-1052241",
@@ -526,7 +616,10 @@
       "doubanRating": 9.1,
       "ratingUpdatedAt": "2026-12-23",
       "review": "",
-      "articleUrl": ""
+      "articleUrl": "",
+      "medium": "paper",
+      "location": "",
+      "notes": []
     },
     {
       "slug": "douban-5360962",
@@ -543,7 +636,10 @@
       "doubanRating": 8.3,
       "ratingUpdatedAt": "2026-12-23",
       "review": "",
-      "articleUrl": ""
+      "articleUrl": "",
+      "medium": "paper",
+      "location": "",
+      "notes": []
     },
     {
       "slug": "douban-1477390",
@@ -560,7 +656,10 @@
       "doubanRating": 9.3,
       "ratingUpdatedAt": "2026-12-23",
       "review": "",
-      "articleUrl": ""
+      "articleUrl": "",
+      "medium": "paper",
+      "location": "",
+      "notes": []
     },
     {
       "slug": "douban-4199741",
@@ -577,7 +676,10 @@
       "doubanRating": 8.6,
       "ratingUpdatedAt": "2026-12-23",
       "review": "",
-      "articleUrl": ""
+      "articleUrl": "",
+      "medium": "paper",
+      "location": "",
+      "notes": []
     },
     {
       "slug": "douban-26919457",
@@ -594,7 +696,10 @@
       "doubanRating": 8.6,
       "ratingUpdatedAt": "2026-12-23",
       "review": "",
-      "articleUrl": ""
+      "articleUrl": "",
+      "medium": "paper",
+      "location": "",
+      "notes": []
     },
     {
       "slug": "douban-5258931",
@@ -611,7 +716,10 @@
       "doubanRating": 9.8,
       "ratingUpdatedAt": "2026-12-23",
       "review": "",
-      "articleUrl": ""
+      "articleUrl": "",
+      "medium": "paper",
+      "location": "",
+      "notes": []
     },
     {
       "slug": "douban-5258932",
@@ -628,7 +736,10 @@
       "doubanRating": null,
       "ratingUpdatedAt": "",
       "review": "",
-      "articleUrl": ""
+      "articleUrl": "",
+      "medium": "paper",
+      "location": "",
+      "notes": []
     },
     {
       "slug": "douban-5258933",
@@ -645,7 +756,10 @@
       "doubanRating": 9.3,
       "ratingUpdatedAt": "2026-12-23",
       "review": "",
-      "articleUrl": ""
+      "articleUrl": "",
+      "medium": "paper",
+      "location": "",
+      "notes": []
     },
     {
       "slug": "douban-7564419",
@@ -662,7 +776,10 @@
       "doubanRating": 9.8,
       "ratingUpdatedAt": "2026-12-23",
       "review": "",
-      "articleUrl": ""
+      "articleUrl": "",
+      "medium": "paper",
+      "location": "",
+      "notes": []
     },
     {
       "slug": "douban-11530329",
@@ -679,7 +796,10 @@
       "doubanRating": 8.3,
       "ratingUpdatedAt": "2026-12-23",
       "review": "",
-      "articleUrl": ""
+      "articleUrl": "",
+      "medium": "paper",
+      "location": "",
+      "notes": []
     },
     {
       "slug": "douban-26462816",
@@ -696,7 +816,10 @@
       "doubanRating": 7.6,
       "ratingUpdatedAt": "2026-12-23",
       "review": "",
-      "articleUrl": ""
+      "articleUrl": "",
+      "medium": "paper",
+      "location": "",
+      "notes": []
     },
     {
       "slug": "douban-25867042",
@@ -713,7 +836,10 @@
       "doubanRating": 7.9,
       "ratingUpdatedAt": "2026-12-23",
       "review": "",
-      "articleUrl": ""
+      "articleUrl": "",
+      "medium": "paper",
+      "location": "",
+      "notes": []
     },
     {
       "slug": "douban-26999243",
@@ -730,7 +856,10 @@
       "doubanRating": 6.6,
       "ratingUpdatedAt": "2026-12-23",
       "review": "",
-      "articleUrl": ""
+      "articleUrl": "",
+      "medium": "paper",
+      "location": "",
+      "notes": []
     },
     {
       "slug": "douban-25843319",
@@ -747,7 +876,10 @@
       "doubanRating": 8,
       "ratingUpdatedAt": "2026-12-23",
       "review": "",
-      "articleUrl": ""
+      "articleUrl": "",
+      "medium": "paper",
+      "location": "",
+      "notes": []
     }
   ]
 }

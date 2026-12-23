@@ -28,6 +28,7 @@ paginate: 30      # 分页设置
 exclude:
   - node_modules
   - vendor
+  - cloudflare
   - scripts
   - docs
   # Post bundle folders contain dates; keep source images out of Jekyll's post matcher.

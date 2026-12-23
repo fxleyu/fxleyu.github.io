@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "set"
+
 # Public snapshots are data only. Never evaluate supplied strings as Liquid or Markdown.
 module FXLEYU
   class Library < Jekyll::Generator
@@ -46,6 +48,13 @@ module FXLEYU
         page.data.merge!("permalink" => "/library/b/#{slug}/", "layout" => "book", "title" => book["title"], "book" => book,
                          "description" => [book["title"], book["author"], "风雪乐雨的个人图书馆"].reject(&:empty?).join(" · "))
         site.pages << page
+      end
+      # Actions overlays the current release on the checked-in catalog. Never
+      # copy a checked-in cover after its last book has been withdrawn.
+      covers = snapshot["books"].to_set { |book| book["coverUrl"] }
+      site.static_files.reject! do |file|
+        path = File.join("/", file.relative_path)
+        path.start_with?("/library/covers/") && !covers.include?(path)
       end
       site.data["shelf"] = {
         "entries" => entries, "statuses" => labels.transform_values { |values| values.uniq.join(" / ") },

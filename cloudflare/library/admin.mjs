@@ -1,0 +1,1914 @@
+var __defProp = Object.defineProperty;
+var __name = (target, value) => __defProp(target, "name", { value, configurable: true });
+
+// src/metadata.js
+var string = __name((value) => typeof value === "string" ? value.trim() : "", "string");
+var list = __name((value) => Array.isArray(value) ? value : [], "list");
+var failure = __name((message2, status = 400) => Object.assign(new Error(message2), { status }), "failure");
+function digits(input) {
+  return string(input).normalize("NFKC").replace(/[‐‑‒–—−]/g, "-").replace(/^isbn(?:\s*-\s*1[03])?\s*:?\s*/i, "").replace(/[\s-]/g, "").toUpperCase();
+}
+__name(digits, "digits");
+function check13(firstTwelve) {
+  let sum = 0;
+  for (let i = 0; i < 12; i++) sum += Number(firstTwelve[i]) * (i % 2 ? 3 : 1);
+  return String((10 - sum % 10) % 10);
+}
+__name(check13, "check13");
+function normalizeISBN(value) {
+  const code = digits(value);
+  if (/^97[89]\d{10}$/.test(code) && code[12] === check13(code)) return code;
+  if (!/^\d{9}[\dX]$/.test(code) || /^0+$/.test(code)) return "";
+  let sum = 0;
+  for (let i = 0; i < 10; i++) sum += (10 - i) * (code[i] === "X" ? 10 : Number(code[i]));
+  if (sum % 11 !== 0) return "";
+  const base = "978" + code.slice(0, 9);
+  return base + check13(base);
+}
+__name(normalizeISBN, "normalizeISBN");
+function doubanSubject(value) {
+  const id2 = string(value).match(/^https:\/\/book\.douban\.com\/subject\/([1-9]\d{0,17})\/?(?:[?#][^\s]*)?$/i)?.[1];
+  return id2 ? "https://book.douban.com/subject/" + id2 + "/" : "";
+}
+__name(doubanSubject, "doubanSubject");
+function candidate(fields) {
+  return {
+    title: "",
+    author: "",
+    publisher: "",
+    publishedDate: "",
+    isbn: "",
+    category: "",
+    status: "unread",
+    description: "",
+    coverUrl: "",
+    externalId: "",
+    medium: "paper",
+    doubanUrl: "",
+    doubanRating: null,
+    ratingUpdatedAt: "",
+    ...fields
+  };
+}
+__name(candidate, "candidate");
+var values = __name((value) => Array.isArray(value) ? value : value == null ? [] : [value], "values");
+var names = __name((items) => values(items).map((item) => string(item?.name ?? item)).filter(Boolean).join("\u3001"), "names");
+var label = __name((value) => typeof value === "number" && Number.isSafeInteger(value) ? String(value) : string(value), "label");
+var first = __name((value) => label(values(value)[0]), "first");
+var key = __name((value) => value.normalize("NFKC").toLowerCase().replace(/[\s《》]/g, ""), "key");
+function titleOf(edition) {
+  let title = string(edition?.title);
+  if (!title) return "";
+  const subtitle = string(edition?.subtitle), version2 = first(edition?.edition_name);
+  const chinese = /\p{Script=Han}/u.test(title);
+  if (subtitle && !key(title).includes(key(subtitle))) title += (chinese ? "\uFF1A" : ": ") + subtitle;
+  if (version2 && !key(title).includes(key(version2))) title += chinese ? "\uFF08" + version2 + "\uFF09" : " (" + version2 + ")";
+  return title;
+}
+__name(titleOf, "titleOf");
+function editionByISBN(data, isbn) {
+  const edition = data["ISBN:" + isbn];
+  if (!string(edition?.title)) return [];
+  const ids = edition.identifiers;
+  const codes = [...values(ids?.isbn_13), ...values(ids?.isbn_10)];
+  if (codes.some((code) => normalizeISBN(label(code)) !== isbn)) return [];
+  const cover2 = string(edition.cover?.medium || edition.cover?.small || edition.cover?.large);
+  return [candidate({
+    title: titleOf(edition),
+    author: names(edition.authors),
+    publisher: names(edition.publishers),
+    publishedDate: first(edition.publish_date),
+    category: names(values(edition.subjects).slice(0, 1)),
+    description: string(edition.description?.value ?? edition.description),
+    isbn,
+    externalId: string(edition.key) || "ISBN:" + isbn,
+    coverUrl: /^https:\/\/covers\.openlibrary\.org\/b\/(id|isbn)\/\d+-[SML]\.jpg$/.test(cover2) ? cover2 : ""
+  })];
+}
+__name(editionByISBN, "editionByISBN");
+function searchCandidates(data, query2) {
+  if (!Array.isArray(data.docs)) throw failure("Open Library \u672A\u8FD4\u56DE\u6709\u6548\u4E66\u76EE\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u3002", 502);
+  const keyword = key(query2);
+  const preferChinese = /\p{Script=Han}/u.test(query2);
+  const ranked = [];
+  for (const work of data.docs.slice(0, 10)) {
+    const editions = list(work?.editions?.docs);
+    for (const edition of editions.length ? editions.slice(0, 5) : [{}]) {
+      if (!edition) continue;
+      const title = titleOf(edition) || titleOf(work);
+      if (!title) continue;
+      const ids = new Set(values(edition.isbn).map((code) => normalizeISBN(label(code))).filter(Boolean));
+      const cover2 = first(edition.cover_i);
+      const author = names(edition.author_name) || names(work.author_name);
+      const book2 = candidate({ title, author, externalId: string(work?.key) });
+      if (ids.size <= 1 && values(edition.publish_date).length <= 1) {
+        book2.isbn = [...ids][0] || "";
+        book2.publisher = names(edition.publisher);
+        book2.publishedDate = first(edition.publish_date);
+        book2.coverUrl = /^[1-9]\d{0,12}$/.test(cover2) ? "https://covers.openlibrary.org/b/id/" + cover2 + "-M.jpg" : "";
+        book2.externalId = string(edition.key) || book2.externalId;
+      }
+      const exact = key(title) === keyword || key(string(edition.title)) === keyword;
+      const chinese = values(edition.language).some((lang) => ["chi", "zho", "zh"].includes(lang));
+      const rank2 = (exact ? 8 : key(title).includes(keyword) ? 4 : 0) + (preferChinese && chinese ? 2 : 0) + Number(Boolean(book2.isbn));
+      ranked.push({ rank: rank2, book: book2 });
+    }
+  }
+  return ranked.sort((a, b) => b.rank - a.rank).map(({ book: book2 }) => book2);
+}
+__name(searchCandidates, "searchCandidates");
+async function lookup(q, env = {}) {
+  const query2 = string(q);
+  if (!query2 || query2.length > 256 || /[\x00-\x1F]/.test(query2)) {
+    throw failure("\u8BF7\u8F93\u5165\u6709\u6548\u4E66\u540D\u3001ISBN \u6216\u8C46\u74E3\u56FE\u4E66\u8BE6\u60C5\u94FE\u63A5\u3002");
+  }
+  const doubanUrl = doubanSubject(query2);
+  if (doubanUrl) {
+    return {
+      books: [candidate({ doubanUrl })],
+      doubanUrl,
+      notice: "\u5DF2\u6838\u5BF9\u94FE\u63A5\u683C\u5F0F\u3002\u8BF7\u6253\u5F00\u8C46\u74E3\u6761\u76EE\uFF0C\u786E\u8BA4\u7248\u672C\u540E\u624B\u5DE5\u586B\u5199\u8BC4\u5206\uFF0C\u6682\u65E0\u8BC4\u5206\u8BF7\u7559\u7A7A\u3002"
+    };
+  }
+  const isbn = normalizeISBN(query2);
+  if (!isbn && (/^isbn(?:[-‐‑–— :：]|\d)/i.test(query2.normalize("NFKC")) || /^\d{9,12}[\dX]$/.test(digits(query2)))) {
+    throw failure("ISBN \u957F\u5EA6\u6216\u6821\u9A8C\u4F4D\u4E0D\u6B63\u786E\uFF0C\u8BF7\u6838\u5BF9\u540E\u91CD\u8BD5\u3002");
+  }
+  if (!isbn && /:\/\/|^(?:file|javascript|data|mailto|ftp|http|https):|^\/\//i.test(query2)) {
+    throw failure("\u4EC5\u652F\u6301 https://book.douban.com/subject/\u6570\u5B57/ \u683C\u5F0F\u7684\u8BE6\u60C5\u94FE\u63A5\u3002");
+  }
+  const title = query2.replace(/^《([^《》]+)》$/, "$1").trim();
+  if (!title) throw failure("\u8BF7\u8F93\u5165\u4E66\u540D\u3002");
+  const url = new URL(isbn ? "https://openlibrary.org/api/books" : "https://openlibrary.org/search.json");
+  url.search = new URLSearchParams(isbn ? {
+    bibkeys: "ISBN:" + isbn,
+    format: "json",
+    jscmd: "data"
+  } : {
+    q: title,
+    lang: "zh",
+    limit: "10",
+    fields: "key,title,subtitle,author_name,editions,editions.key,editions.title,editions.subtitle,editions.edition_name,editions.author_name,editions.language,editions.isbn,editions.publisher,editions.publish_date,editions.cover_i"
+  });
+  const contact = string(env.OPENLIBRARY_CONTACT);
+  const userAgent = "PersonalLibrary/1.0" + (contact ? " (" + contact + ")" : "");
+  let response;
+  try {
+    response = await fetch(url, {
+      headers: { Accept: "application/json", "User-Agent": userAgent },
+      signal: AbortSignal.timeout(1e4),
+      redirect: "manual"
+    });
+  } catch {
+    throw failure("Open Library \u6682\u65F6\u65E0\u6CD5\u8BBF\u95EE\uFF0C\u53EF\u624B\u52A8\u5F55\u5165\u3002", 502);
+  }
+  if (response.status === 429) throw failure("\u4E66\u76EE\u67E5\u8BE2\u8FC7\u4E8E\u9891\u7E41\uFF0C\u8BF7\u7A0D\u540E\u518D\u67E5\u3002", 429);
+  const data = response.ok ? await response.json().catch(() => null) : null;
+  if (!data || typeof data !== "object" || Array.isArray(data)) {
+    throw failure("Open Library \u672A\u8FD4\u56DE\u6709\u6548\u4E66\u76EE\uFF0C\u53EF\u624B\u52A8\u5F55\u5165\u3002", 502);
+  }
+  return {
+    books: isbn ? editionByISBN(data, isbn) : searchCandidates(data, title),
+    doubanSearchUrl: "https://search.douban.com/book/subject_search?search_text=" + encodeURIComponent(query2)
+  };
+}
+__name(lookup, "lookup");
+
+// src/covers.js
+var doubanImage = /^https:\/\/img\d?\.doubanio\.com\/view\/subject\/[lms]\/public\/s[\da-z_-]{1,50}\.(?:jpe?g|png|webp)$/i;
+var isDoubanCover = __name((value) => typeof value === "string" && doubanImage.test(value), "isDoubanCover");
+function catalogCover(value) {
+  return typeof value === "string" && (/^\/img\/library\/[\w-]+\.(?:jpg|jpeg|png|svg|webp)$/i.test(value) || isDoubanCover(value) || /^https:\/\/covers\.openlibrary\.org\/b\/(?:id|isbn)\/\d{1,13}-[SML]\.jpg(?:\?default=false)?$/.test(value) || /^https:\/\/books\.google\.com\/books\/content\?id=[\w-]{6,24}&printsec=frontcover&img=1&zoom=1$/.test(value)) ? value : "";
+}
+__name(catalogCover, "catalogCover");
+function thumbnailMap(text3, keys) {
+  const result = new Map();
+  const literal = text3.length <= 65536 && text3.trim().match(/^var\s+_GBSBookInfo\s*=\s*(\{[\s\S]*\})\s*;?$/)?.[1];
+  if (!literal) return result;
+  let data;
+  try {
+    data = JSON.parse(literal);
+  } catch {
+    return result;
+  }
+  for (const key2 of keys) {
+    const row = data[key2];
+    if (row?.bib_key !== key2 || !row.thumbnail_url) continue;
+    try {
+      const url = new URL(row.thumbnail_url);
+      const id2 = url.searchParams.get("id");
+      if (url.hostname !== "books.google.com" || url.port || url.username || url.password || !/^https?:$/.test(url.protocol) || url.pathname !== "/books/content" || url.searchParams.get("printsec") !== "frontcover" || url.searchParams.get("img") !== "1" || !id2 || !/^[-\w]{6,24}$/.test(id2)) continue;
+      result.set(key2.slice(5), "https://books.google.com/books/content?id=" + id2 + "&printsec=frontcover&img=1&zoom=1");
+    } catch {
+    }
+  }
+  return result;
+}
+__name(thumbnailMap, "thumbnailMap");
+async function available(url) {
+  try {
+    const r = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(2500), headers: {
+      Accept: "image/jpeg,image/png,image/webp",
+      ...isDoubanCover(url) ? { Referer: "https://book.douban.com/", "User-Agent": "fxleyu-personal-library/1.0 (+https://fxleyu.github.io/library/)" } : {}
+    } });
+    await r.body?.cancel();
+    return r.status === 200 && /^image\/(?:jpeg|png|webp)\b/i.test(r.headers.get("content-type") || "");
+  } catch {
+    return false;
+  }
+}
+__name(available, "available");
+async function supplementCovers(rows) {
+  const targets = rows.filter((b) => b && b.provider !== "\u9986\u5185\u8BB0\u5F55" && normalizeISBN(b.isbn) && (!b.coverUrl || isDoubanCover(b.coverUrl))).slice(0, 5);
+  if (!targets.length) return;
+  const keys = [...new Set(targets.map((b) => "ISBN:" + normalizeISBN(b.isbn)))];
+  const url = new URL("https://books.google.com/books");
+  url.search = new URLSearchParams({ jscmd: "viewapi", bibkeys: keys.join(",") });
+  try {
+    const r = await fetch(url, { signal: AbortSignal.timeout(3500), redirect: "manual" });
+    if (!r.ok || Number(r.headers.get("content-length")) > 65536) {
+      await r.body?.cancel();
+      return;
+    }
+    const covers = thumbnailMap(await r.text(), keys);
+    await Promise.all(targets.map(async (b) => {
+      const alt = covers.get(normalizeISBN(b.isbn));
+      if (!alt || b.coverUrl && await available(b.coverUrl)) return;
+      if (!await available(alt)) return;
+      b.coverUrl = alt;
+      b.coverSource = "Google Books";
+      b.sources = [...b.sources || [], { title: "Google Books \u5C01\u9762", url: "https://books.google.com/books?id=" + new URL(alt).searchParams.get("id") }];
+    }));
+  } catch {
+  }
+}
+__name(supplementCovers, "supplementCovers");
+
+// src/artwork.js
+var maxSize = 3 * 1024 * 1024;
+function mime(bytes) {
+  const starts = __name((prefix, at = 0) => prefix.every((n, i) => bytes[i + at] === n), "starts");
+  if (starts([255, 216, 255]) && bytes.length >= 4) return "image/jpeg";
+  if (starts([137, 80, 78, 71, 13, 10, 26, 10])) return "image/png";
+  if (starts([82, 73, 70, 70]) && starts([87, 69, 66, 80], 8)) return "image/webp";
+  return "";
+}
+__name(mime, "mime");
+function archiveTarget(original, location, pack) {
+  const match = original.match(/^https:\/\/covers\.openlibrary\.org\/b\/(id|isbn)\/(\d+)-([SML])\.jpg/);
+  if (!match || !location) return null;
+  const dest = new URL(location);
+  if (dest.protocol !== "https:" || dest.username || dest.password || dest.port || dest.hash) return null;
+  if (!pack) {
+    const path = dest.pathname.match(/^\/download\/([sml]_covers_\d{4,6})\/(\1_\d{2}\.zip)\/(\d{10,13}-([SML])\.jpg)$/);
+    if (dest.hostname !== "archive.org" || dest.search || !path || path[4] !== match[3] || path[1][0] !== match[3].toLowerCase()) return null;
+    if (match[1] === "id" && Number(path[3].split("-")[0]) !== Number(match[2])) return null;
+    return { url: dest.href, zip: path[1] + "/" + path[2], filename: path[3] };
+  }
+  const archive = dest.searchParams.get("archive") || "";
+  if (!/^ia\d{4,10}\.[a-z]{2}\.archive\.org$/.test(dest.hostname) || dest.pathname !== "/view_archive.php" || dest.searchParams.size !== 2 || dest.searchParams.get("file") !== pack.filename || !/^\/\d+\/items\//.test(archive) || archive.replace(/^\/\d+\/items\//, "") !== pack.zip) return null;
+  return { url: dest.href };
+}
+__name(archiveTarget, "archiveTarget");
+async function image(url) {
+  let reader;
+  try {
+    const options = {
+      redirect: "manual",
+      signal: AbortSignal.timeout(12500),
+      headers: {
+        Accept: "image/jpeg,image/png,image/webp",
+        "User-Agent": "fxleyu-personal-library/1.0 (+https://fxleyu.github.io/library/)",
+        ...isDoubanCover(url) ? { Referer: "https://book.douban.com/" } : {}
+      }
+    };
+    let target = url, pack, r;
+    for (let step = 0; step <= 2; step++) {
+      r = await fetch(target, options);
+      if (![301, 302, 303, 307, 308].includes(r.status)) break;
+      await r.body?.cancel();
+      if (step === 2) return null;
+      pack = archiveTarget(url, r.headers.get("location"), pack);
+      if (!pack) return null;
+      target = pack.url;
+    }
+    const type = (r.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+    if (r.status !== 200 || r.redirected || r.url && r.url !== target || !r.body || Number(r.headers.get("content-length")) > maxSize || !["image/jpeg", "image/webp", "image/png"].includes(type)) {
+      await r.body?.cancel();
+      return null;
+    }
+    reader = r.body.getReader();
+    let size = 0;
+    const chunks = [];
+    for (; ; ) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > maxSize) return null;
+      chunks.push(value);
+    }
+    const bytes = new Uint8Array(size);
+    let offset = 0;
+    for (const part of chunks) {
+      bytes.set(part, offset);
+      offset += part.length;
+    }
+    if (mime(bytes) !== type) return null;
+    return new Response(bytes, { headers: { "Content-Type": type, "Cache-Control": "public, max-age=86400" } });
+  } catch {
+    return null;
+  } finally {
+    await reader?.cancel().catch(() => {
+    });
+  }
+}
+__name(image, "image");
+async function coverResponse(request, cache = globalThis.caches?.default) {
+  const { origin, searchParams } = new URL(request.url);
+  const url = searchParams.get("url");
+  if (!catalogCover(url) || url.startsWith("/") || searchParams.size !== 1) return new Response(null, { status: 400 });
+  const key2 = new Request(origin + "/__book_art/v1/" + encodeURIComponent(url));
+  let asset;
+  try {
+    asset = await cache?.match(key2);
+  } catch {
+  }
+  if (!asset) {
+    asset = await image(url);
+    if (!asset) return new Response(null, { status: 502 });
+    try {
+      await cache?.put(key2, asset.clone());
+    } catch {
+    }
+  }
+  return new Response(asset.body, { headers: {
+    "Content-Type": asset.headers.get("content-type"),
+    "Cache-Control": "private, no-store",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "X-Content-Type-Options": "nosniff"
+  } });
+}
+__name(coverResponse, "coverResponse");
+
+// src/auth.js
+var OWNER_ID = 3362121;
+var FLOW_COOKIE = "__Host-library-oauth";
+var SESSION_COOKIE = "__Host-library-session";
+var LOGIN_TTL = 600;
+var SESSION_TTL = 8 * 60 * 60;
+var encoder = new TextEncoder();
+function base64url(bytes) {
+  return btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+}
+__name(base64url, "base64url");
+var randomToken = __name(() => base64url(crypto.getRandomValues(new Uint8Array(32))), "randomToken");
+var sha256 = __name(async (text3) => new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(text3))), "sha256");
+var digest = __name(async (text3) => Array.from(await sha256(text3), (byte) => byte.toString(16).padStart(2, "0")).join(""), "digest");
+var cookie = __name((name, value, seconds) => name + "=" + value + "; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=" + seconds, "cookie");
+var clear = __name((name) => cookie(name, "", 0), "clear");
+function readCookie(request, name) {
+  const entries2 = (request.headers.get("cookie") || "").split(";").map((s) => s.trim()).filter((entry) => entry.startsWith(name + "="));
+  return entries2.length === 1 ? entries2[0].slice(name.length + 1) : "";
+}
+__name(readCookie, "readCookie");
+function loginError(status, reason) {
+  return new Response(
+    '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>\u4E2A\u4EBA\u56FE\u4E66\u9986 \xB7 \u767B\u5F55</title><main><h1>\u672A\u80FD\u767B\u5F55\u4E2A\u4EBA\u56FE\u4E66\u9986</h1><p>' + reason + '</p><p><a href="/auth/login">\u91CD\u65B0\u4F7F\u7528 GitHub \u767B\u5F55</a></p></main></html>',
+    { status, headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "no-store",
+      "Referrer-Policy": "no-referrer",
+      "Set-Cookie": clear(FLOW_COOKIE)
+    } }
+  );
+}
+__name(loginError, "loginError");
+var apiError = __name((status, error) => Response.json({ error }, { status, headers: { "Cache-Control": "no-store" } }), "apiError");
+async function startLogin(env) {
+  const verifier = randomToken();
+  const flow = verifier + "." + (Date.now() + LOGIN_TTL * 1e3);
+  const url = new URL("https://github.com/login/oauth/authorize");
+  url.search = new URLSearchParams({
+    client_id: env.GITHUB_CLIENT_ID,
+    redirect_uri: env.ORIGIN + "/auth/callback",
+    state: await digest("state:" + flow),
+    code_challenge: base64url(await sha256(verifier)),
+    code_challenge_method: "S256",
+    allow_signup: "false",
+    prompt: "select_account"
+  });
+  return new Response(null, { status: 302, headers: {
+    Location: url.href,
+    "Set-Cookie": cookie(FLOW_COOKIE, flow, LOGIN_TTL),
+    "Cache-Control": "no-store",
+    "Referrer-Policy": "no-referrer"
+  } });
+}
+__name(startLogin, "startLogin");
+async function owner(env, code, verifier) {
+  const exchange = await fetch("https://github.com/login/oauth/access_token", {
+    method: "POST",
+    redirect: "manual",
+    signal: AbortSignal.timeout(12e3),
+    headers: { "User-Agent": "fxleyu-library-owner/1.0", Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      client_id: env.GITHUB_CLIENT_ID,
+      client_secret: env.GITHUB_CLIENT_SECRET,
+      code,
+      code_verifier: verifier,
+      redirect_uri: env.ORIGIN + "/auth/callback"
+    })
+  });
+  if (!exchange.ok) throw new Error("OAuth exchange failed");
+  const result = await exchange.json();
+  if (result.error || typeof result.access_token !== "string" || !result.access_token) {
+    throw new Error("Missing OAuth token");
+  }
+  const account = await fetch("https://api.github.com/user", {
+    redirect: "manual",
+    signal: AbortSignal.timeout(12e3),
+    headers: {
+      Authorization: "Bearer " + result.access_token,
+      "User-Agent": "fxleyu-library-owner/1.0",
+      Accept: "application/vnd.github+json"
+    }
+  });
+  if (!account.ok) throw new Error("GitHub identity unavailable");
+  return (await account.json()).id === OWNER_ID;
+}
+__name(owner, "owner");
+async function finishLogin(request, env, params) {
+  const flow = readCookie(request, FLOW_COOKIE);
+  const [, verifier, expires] = /^([\w-]{43})\.(\d{13})$/.exec(flow) || [];
+  const now = Date.now();
+  const code = params.get("code");
+  if (!verifier || Number(expires) <= now || Number(expires) > now + LOGIN_TTL * 1e3 || params.has("error") || params.getAll("code").length !== 1 || !/^[\w-]{1,512}$/.test(code) || params.getAll("state").length !== 1 || params.get("state") !== await digest("state:" + flow)) {
+    return loginError(403, "\u672C\u6B21\u767B\u5F55\u5DF2\u53D6\u6D88\u6216\u8FC7\u671F\uFF0C\u8BF7\u4ECE\u7BA1\u7406\u9875\u91CD\u65B0\u53D1\u8D77\u767B\u5F55\u3002");
+  }
+  if (!await owner(env, code, verifier)) return loginError(403, "\u8BE5\u8D26\u53F7\u6CA1\u6709\u7BA1\u7406\u6743\u9650\uFF0C\u8BF7\u5207\u6362\u5230\u9986\u4E3B\u8D26\u53F7\u3002");
+  const token = randomToken();
+  const previous = readCookie(request, SESSION_COOKIE);
+  const time = Date.now();
+  const writes = [env.DB.prepare("DELETE FROM sessions WHERE expires <= ?").bind(time)];
+  if (/^[\w-]{43}$/.test(previous)) {
+    writes.push(env.DB.prepare("DELETE FROM sessions WHERE digest = ?").bind(await digest(previous)));
+  }
+  writes.push(env.DB.prepare("INSERT INTO sessions (digest, expires) VALUES (?, ?)").bind(await digest(token), time + SESSION_TTL * 1e3));
+  await env.DB.batch(writes);
+  const headers = new Headers({
+    Location: env.ORIGIN + "/",
+    "Cache-Control": "no-store",
+    "Referrer-Policy": "no-referrer"
+  });
+  headers.append("Set-Cookie", clear(FLOW_COOKIE));
+  headers.append("Set-Cookie", cookie(SESSION_COOKIE, token, SESSION_TTL));
+  return new Response(null, { status: 303, headers });
+}
+__name(finishLogin, "finishLogin");
+async function session(request, env) {
+  const token = readCookie(request, SESSION_COOKIE);
+  if (!/^[\w-]{43}$/.test(token)) return null;
+  const hash2 = await digest(token);
+  const row = await env.DB.prepare("SELECT expires FROM sessions WHERE digest = ?").bind(hash2).first();
+  if (!row) return null;
+  if (!Number.isSafeInteger(row.expires) || row.expires <= Date.now()) {
+    await env.DB.prepare("DELETE FROM sessions WHERE digest = ?").bind(hash2).run();
+    return null;
+  }
+  return { hash: hash2, csrf: await digest("csrf:" + token) };
+}
+__name(session, "session");
+async function authenticate(request, env) {
+  const { origin, pathname, searchParams } = new URL(request.url);
+  const { method, headers } = request;
+  if (origin !== env.ORIGIN || !origin.startsWith("https://")) return apiError(403, "\u8BF7\u4ECE\u7BA1\u7406\u7AD9\u70B9\u8BBF\u95EE\u3002");
+  if (method === "GET" && (pathname === "/auth/login" || pathname === "/auth/callback")) {
+    if (!env.GITHUB_CLIENT_ID || !env.GITHUB_CLIENT_SECRET) {
+      return loginError(503, "\u7BA1\u7406\u7AD9\u70B9\u5C1A\u672A\u914D\u7F6E GitHub \u767B\u5F55\uFF0C\u8BF7\u7A0D\u540E\u518D\u8BD5\u3002");
+    }
+    try {
+      return pathname === "/auth/login" ? await startLogin(env) : await finishLogin(request, env, searchParams);
+    } catch {
+      return loginError(503, "\u6682\u65F6\u65E0\u6CD5\u5B8C\u6210 GitHub \u767B\u5F55\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u3002");
+    }
+  }
+  try {
+    const current = await session(request, env);
+    if (method !== "GET" && method !== "HEAD") {
+      if (!current) return apiError(401, "\u4F1A\u8BDD\u5DF2\u8FC7\u671F\uFF0C\u8BF7\u91CD\u65B0\u767B\u5F55\u3002");
+      if (headers.get("Origin") !== env.ORIGIN || headers.get("X-Library") !== "1" || headers.get("X-CSRF-Token") !== current.csrf || headers.get("Content-Type")?.split(";")[0].trim().toLowerCase() !== "application/json") {
+        return apiError(403, "\u8BF7\u6C42\u6821\u9A8C\u5931\u8D25\uFF0C\u8BF7\u5237\u65B0\u7BA1\u7406\u9875\u540E\u91CD\u8BD5\u3002");
+      }
+      if (method === "POST" && pathname === "/auth/logout") {
+        await env.DB.prepare("DELETE FROM sessions WHERE digest = ?").bind(current.hash).run();
+        const out = new Headers({ "Cache-Control": "no-store" });
+        out.append("Set-Cookie", clear(SESSION_COOKIE));
+        out.append("Set-Cookie", clear(FLOW_COOKIE));
+        return new Response(null, { status: 204, headers: out });
+      }
+    }
+    return current ? { user: "fxleyu", csrf: current.csrf } : null;
+  } catch {
+    return apiError(503, "\u6682\u65F6\u65E0\u6CD5\u9A8C\u8BC1\u767B\u5F55\u72B6\u6001\uFF0C\u8BF7\u7A0D\u540E\u5237\u65B0\u9875\u9762\u3002");
+  }
+}
+__name(authenticate, "authenticate");
+
+// src/catalog.js
+function fail(message2, status = 400) {
+  throw Object.assign(new Error(message2), { status });
+}
+__name(fail, "fail");
+async function hash(value) {
+  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+__name(hash, "hash");
+var optional = __name((v, n = 250) => {
+  if (v == null) return "";
+  if (typeof v !== "string" || v.length > n || v.includes("\0")) fail("\u8BF7\u68C0\u67E5\u5B57\u6BB5\u7C7B\u578B\u548C\u957F\u5EA6\u9650\u5236\uFF08\u6700\u591A " + n + " \u5B57\u7B26\uFF09\u3002");
+  return v.trim();
+}, "optional");
+function choice(value, allowed) {
+  if (!value) return allowed[0];
+  if (!allowed.includes(value)) fail("\u4E0D\u652F\u6301\u7684\u6765\u6E90\u6216\u72B6\u6001\u3002");
+  return value;
+}
+__name(choice, "choice");
+var link = __name((url, rule) => {
+  if (url && !rule.test(url)) fail("\u8BF7\u68C0\u67E5\u94FE\u63A5\u683C\u5F0F\u3002");
+  return url;
+}, "link");
+var coverPattern = /^\/img\/library\/[\w-]+\.(?:svg|webp|png|jpe?g)$/i;
+var jpegPrefix = "data:image/jpeg;base64,";
+function privateCover(value) {
+  if (typeof value === "string" && value.startsWith(jpegPrefix)) {
+    if (value.length > 16e3) fail("\u5C01\u9762\u8D85\u8FC7 16000 \u5B57\u7B26\uFF0C\u8BF7\u7F29\u5C0F\u56FE\u7247\u540E\u91CD\u8BD5\u3002");
+    const encoded = value.slice(jpegPrefix.length);
+    let bytes;
+    try {
+      bytes = atob(encoded);
+    } catch {
+      fail("\u5C01\u9762\u56FE\u7247\u7F16\u7801\u65E0\u6548\u3002");
+    }
+    if (btoa(bytes) !== encoded || bytes.length < 8 || !bytes.startsWith("\xFF\xD8\xFF") || !bytes.endsWith("\xFF\xD9"))
+      fail("\u8BF7\u4F7F\u7528\u6709\u6548\u7684 JPEG \u5C01\u9762\u3002");
+    return value;
+  }
+  const url = optional(value, 1200);
+  return coverPattern.test(url) ? url : link(url, /^https:\/\/[a-z0-9.-]+\/[^\s\\]*$/i);
+}
+__name(privateCover, "privateCover");
+function source(data, old) {
+  if (!data || typeof data !== "object" || Array.isArray(data)) fail("\u65E0\u6548\u8BB0\u5F55\u3002");
+  if (data.source === "weread" || old?.source === "weread") fail("\u5FAE\u4FE1\u8BFB\u4E66\u5185\u5BB9\u4EC5\u5141\u8BB8\u5728\u7EBF\u67E5\u770B\u3002");
+  return choice(old?.source || data.source, ["manual", "photo", "file", "history"]);
+}
+__name(source, "source");
+var cleanId = __name((value) => link(optional(value, 100), /^[a-z0-9][a-z0-9_-]*$/i) || crypto.randomUUID(), "cleanId");
+function asBook(data, old = null, restore = false) {
+  const origin = source(data, old);
+  const id2 = old?.id || cleanId(restore ? data.id : "");
+  const slug = old?.slug || (restore && data.slug ? cleanId(data.slug) : "b-" + id2);
+  const title = optional(data.title, 400), isbn = normalizeISBN(data.isbn);
+  if (!title) fail("\u8BF7\u586B\u5199\u4E66\u540D\u3002");
+  if (data.isbn && !isbn) fail("ISBN \u6821\u9A8C\u672A\u901A\u8FC7\uFF0C\u8BF7\u6838\u5BF9\u6216\u7559\u7A7A\u3002");
+  const doubanUrl = doubanSubject(data.doubanUrl);
+  if (data.doubanUrl && !doubanUrl) fail("\u8BF7\u8F93\u5165\u6B63\u786E\u7684\u8C46\u74E3\u56FE\u4E66\u8BE6\u60C5\u94FE\u63A5\u3002");
+  const doubanRating = data.doubanRating == null || data.doubanRating === "" ? null : data.doubanRating;
+  const ratingUpdatedAt = doubanRating === null ? "" : optional(data.ratingUpdatedAt, 10);
+  if (doubanRating !== null && (!doubanUrl || !Number.isFinite(doubanRating) || doubanRating < 0 || doubanRating > 10 || !/^\d{4}-\d\d-\d\d$/.test(ratingUpdatedAt) || !Number.isFinite(Date.parse(ratingUpdatedAt)) || new Date(ratingUpdatedAt).toISOString().slice(0, 10) !== ratingUpdatedAt))
+    fail("\u6709\u8BC4\u5206\u65F6\u9700\u8981\u6709\u6548\u8C46\u74E3\u94FE\u63A5\u30010 \u81F3 10 \u5206\u7684\u6570\u503C\u548C\u6838\u5BF9\u65E5\u671F\u3002");
+  const description = optional(data.description, 6e3);
+  const sameText = old?.description === description;
+  const original = data.descriptionSource ?? (sameText ? old?.descriptionSource : "");
+  const matchingLink = !old || old.doubanUrl === doubanUrl || !sameText;
+  const descriptionSource = !description ? "" : original === "douban" && doubanUrl && matchingLink ? "douban" : original === "ai" ? "ai" : original === "manual" || original === "douban" ? "manual" : "";
+  const coverUrl = privateCover(data.coverUrl);
+  const articleUrl = link(optional(data.articleUrl, 600), /^(?:https:\/\/fxleyu\.github\.io)?\/(?!\/)[^\s\\?#]*$/);
+  return {
+    id: id2,
+    slug,
+    title,
+    author: optional(data.author, 500),
+    publisher: optional(data.publisher),
+    publishedDate: optional(data.publishedDate, 80),
+    isbn,
+    category: optional(data.category, 120),
+    status: choice(data.status, ["unread", "reading", "finished", "paused", "unknown"]),
+    description,
+    descriptionSource,
+    coverUrl,
+    doubanUrl,
+    doubanRating,
+    ratingUpdatedAt,
+    review: optional(data.review, 12e3),
+    articleUrl,
+    location: optional(data.location),
+    public: data.public === true,
+    source: origin,
+    medium: choice(data.medium, ["paper", "ebook", "audio"]),
+    externalId: optional(data.externalId),
+    createdAt: old?.createdAt || restore && optional(data.createdAt, 40) || (new Date()).toISOString(),
+    updatedAt: (new Date()).toISOString()
+  };
+}
+__name(asBook, "asBook");
+function asNote(data, old, restore, map) {
+  const origin = source(data, old);
+  const id2 = old?.id || cleanId(restore ? data.id : "");
+  const bookId = data.bookId ? map.get(data.bookId) || cleanId(data.bookId) : "";
+  const content = optional(data.content, 6e4), quote = optional(data.quote, 3e4);
+  if (!content && !quote) fail("\u7B14\u8BB0\u6B63\u6587\u548C\u4E66\u6458\u4E0D\u80FD\u540C\u65F6\u4E3A\u7A7A\u3002");
+  const tags = data.tags || [];
+  if (!Array.isArray(tags) || tags.length > 100) fail("\u6807\u7B7E\u683C\u5F0F\u9519\u8BEF\u6216\u8D85\u8FC7 100 \u4E2A\u3002");
+  return {
+    id: id2,
+    bookId,
+    content,
+    quote,
+    title: optional(data.title, 400),
+    chapter: optional(data.chapter, 400),
+    tags: [...new Set(tags.map((t) => optional(t, 100)).filter(Boolean))],
+    source: origin,
+    kind: choice(data.kind, ["note", "highlight", "thought"]),
+    externalId: optional(data.externalId),
+    sourceUrl: link(optional(data.sourceUrl, 1600), /^https:\/\/[a-z0-9.-]+\/[^\s\\]*$/i),
+    createdAt: old?.createdAt || restore && optional(data.createdAt, 40) || (new Date()).toISOString(),
+    updatedAt: (new Date()).toISOString()
+  };
+}
+__name(asNote, "asNote");
+function bookKey(b) {
+  return b.isbn || b.doubanUrl || JSON.stringify([b.title, b.author, b.publisher, b.publishedDate, b.medium]).normalize("NFKC").toLowerCase().replace(/\s/g, "");
+}
+__name(bookKey, "bookKey");
+var noteKey = __name((n) => hash(JSON.stringify([n.bookId, n.kind, n.chapter, n.content, n.quote])), "noteKey");
+async function records(db, table) {
+  const { results } = await db.prepare("SELECT payload FROM " + table + " ORDER BY rowid").all();
+  return results.map((row) => JSON.parse(row.payload));
+}
+__name(records, "records");
+async function insert(db, books, notes2, restore = false) {
+  const max = restore ? 1e3 : 100;
+  if (![books, notes2].every((a) => Array.isArray(a) && a.length <= max)) fail("\u8BF7\u68C0\u67E5\u6570\u636E\u683C\u5F0F\uFF0C\u5355\u6279\u6700\u591A " + max + " \u6761\u3002");
+  if (!books.length && !notes2.length) fail("\u6CA1\u6709\u53EF\u5BFC\u5165\u7684\u6570\u636E\u3002");
+  const existing = await records(db, "books");
+  const used = new Map(), remap = new Map(), statements = [];
+  const keys = __name((b) => ["id:" + b.id, "slug:" + b.slug, "key:" + bookKey(b), b.doubanUrl, b.isbn].filter(Boolean), "keys");
+  const remember = __name((b) => keys(b).forEach((k) => used.set(k, b.id)), "remember");
+  existing.forEach(remember);
+  for (const entry of books) {
+    const b = asBook(entry, null, restore);
+    const hits = new Set(keys(b).map((key2) => used.get(key2)).filter(Boolean));
+    if (hits.size > 1) fail("\u4E66\u76EE\u6807\u8BC6\u4E0E\u591A\u4E2A\u7248\u672C\u51B2\u7A81\uFF0C\u672A\u5BFC\u5165\u3002", 409);
+    const target = [...hits][0] || b.id;
+    if (restore && entry.id) {
+      if (remap.has(entry.id)) fail("\u91CD\u590D\u7684\u5907\u4EFD\u6807\u8BC6\u3002");
+      remap.set(entry.id, target);
+    }
+    if (hits.size) continue;
+    remember(b);
+    statements.push(db.prepare("INSERT INTO books(id,slug,identity,payload) VALUES(?,?,?,?)").bind(b.id, b.slug, bookKey(b), JSON.stringify(b)));
+  }
+  for (const entry of notes2) {
+    const n = asNote(entry, null, restore, remap);
+    if (n.bookId && !used.has("id:" + n.bookId)) fail("\u627E\u4E0D\u5230\u7B14\u8BB0\u5173\u8054\u7684\u4E66\uFF0C\u8BF7\u68C0\u67E5\u5907\u4EFD\u3002");
+    statements.push(db.prepare("INSERT INTO notes(id,identity,book_id,payload) VALUES(?,?,?,?) ON CONFLICT DO NOTHING").bind(n.id, await noteKey(n), n.bookId || null, JSON.stringify(n)));
+  }
+  const result = statements.length ? await db.batch(statements) : [];
+  const added = result.reduce((sum, r) => sum + r.meta.changes, 0);
+  return { added, skipped: books.length + notes2.length - added };
+}
+__name(insert, "insert");
+async function change(db, table, id2, body, method) {
+  const prev = await db.prepare("SELECT payload FROM " + table + " WHERE id=?").bind(id2).first();
+  if (!prev) fail("\u8BB0\u5F55\u4E0D\u5B58\u5728\u3002", 404);
+  const old = JSON.parse(prev.payload);
+  let update;
+  if (method === "DELETE") update = db.prepare("DELETE FROM " + table + " WHERE id=? AND payload=?").bind(id2, prev.payload);
+  else {
+    if (body.updatedAt && old.updatedAt !== body.updatedAt) fail("\u8BB0\u5F55\u5DF2\u53D8\u5316\uFF0C\u8BF7\u5237\u65B0\u91CD\u8BD5\u3002", 409);
+    if (table === "books") {
+      const b = asBook(body, old);
+      update = db.prepare("UPDATE books SET identity=?,payload=? WHERE id=? AND payload=?").bind(bookKey(b), JSON.stringify(b), id2, prev.payload);
+    } else {
+      const n = asNote(body, old, false, new Map());
+      update = db.prepare("UPDATE notes SET identity=?,book_id=?,payload=? WHERE id=? AND payload=?").bind(await noteKey(n), n.bookId || null, JSON.stringify(n), id2, prev.payload);
+    }
+  }
+  if (!(await update.run()).meta.changes) fail("\u8BB0\u5F55\u5DF2\u53D8\u5316\uFF0C\u8BF7\u5237\u65B0\u91CD\u8BD5\u3002", 409);
+  return { ok: true };
+}
+__name(change, "change");
+// Only a confirmed release writes to the public database. Preview uses the same
+// content digest, so a changed cover requires a new preview before publication.
+async function resolveCovers(rows, db, pending) {
+  const exists = await db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='publication_covers'").first();
+  const cached = new Map();
+  if (exists) {
+    const { results } = await db.prepare("SELECT source_hash, path FROM publication_covers").all();
+    for (const row of results) cached.set(row.source_hash, row.path);
+  }
+  const paths = new Map();
+  async function resolve(book) {
+    const url = book.coverUrl;
+    if (!url || coverPattern.test(url)) return;
+    const upload = url.startsWith(jpegPrefix);
+    // Do not fetch arbitrary URLs, including links containing credentials.
+    if (!upload && !catalogCover(url)) return;
+    const source = await hash(url);
+    let path = cached.get(source);
+    if (!path) {
+      let bytes;
+      if (upload) {
+        const data = privateCover(url).slice(jpegPrefix.length);
+        bytes = Uint8Array.from(atob(data), ch => ch.charCodeAt(0));
+      } else {
+        const request = new Request("https://fxleyu-library-admin.fxleyu.workers.dev/api/cover?url=" + encodeURIComponent(url));
+        const res = await coverResponse(request);
+        if (res.ok) bytes = new Uint8Array(await res.arrayBuffer());
+      }
+      const ext = bytes && ({"image/jpeg":"jpg", "image/png":"png", "image/webp":"webp"})[mime(bytes)];
+      if (!ext || bytes.length > 2000000) fail("《" + book.title + "》的封面不可用或超过 2 MB，请重试或更换封面。", 422);
+      const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+      const id = Array.from(digest, n => n.toString(16).padStart(2, "0")).join("");
+      path = "/library/covers/" + id + "." + ext;
+      cached.set(source, path);
+      pending.set(path, {source, bytes});
+    }
+    paths.set(url, path);
+  }
+  const unique = [...new Map(rows.map(b => [b.coverUrl, b])).values()];
+  for (let i = 0; i < unique.length; i += 4) await Promise.all(unique.slice(i, i + 4).map(resolve));
+  return paths;
+}
+function coverStatements(db, version, pending) {
+  // Include covers in the same batch as the compare-and-swap of the catalog.
+  const statements = [db.prepare("CREATE TABLE IF NOT EXISTS publication_covers(path TEXT PRIMARY KEY, source_hash TEXT NOT NULL, bytes BLOB NOT NULL)")];
+  for (const [path, asset] of pending) {
+    statements.push(db.prepare("INSERT OR REPLACE INTO publication_covers(path,source_hash,bytes) SELECT ?,?,? WHERE EXISTS (SELECT 1 FROM publication WHERE id=1 AND version=?)")
+      .bind(path, asset.source, asset.bytes.buffer, version));
+  }
+  // Keep the previous release usable for rollback. Withdrawn images are never
+  // served unless the active release still references them.
+  statements.push(db.prepare(`DELETE FROM publication_covers WHERE path NOT IN (
+    SELECT json_extract(b.value,'$.coverUrl') FROM publication p, json_each(p.json,'$.books') b
+    UNION SELECT json_extract(b.value,'$.coverUrl') FROM previous_publication p, json_each(p.json,'$.books') b
+  ) AND EXISTS (SELECT 1 FROM publication WHERE id=1 AND version=?)`).bind(version));
+  return statements;
+}
+async function snapshot(rows, notes, db, pending) {
+  const selected = rows.filter(b => b.public === true && b.source !== "weread");
+  const covers = await resolveCovers(selected, db, pending);
+  const linked = new Map();
+  for (const n of notes) {
+    if (!n.bookId || n.source === "weread") continue;
+    if (!linked.has(n.bookId)) linked.set(n.bookId, []);
+    linked.get(n.bookId).push({
+      title: n.title || "", chapter: n.chapter || "", kind: n.kind || "note", content: n.content || "", quote: n.quote || "", tags: n.tags || []
+    });
+  }
+  const books = selected.sort((a, b) => a.source === "history" ? b.source === "history" ? 0 : 1 : b.source === "history" ? -1 : b.createdAt.localeCompare(a.createdAt)).map(b => ({
+    slug: b.slug, title: b.title, author: b.author, publisher: b.publisher,
+    publishedDate: b.publishedDate, isbn: b.isbn, category: b.category, status: b.status,
+    description: b.description, coverUrl: coverPattern.test(b.coverUrl) ? b.coverUrl : covers.get(b.coverUrl) || "",
+    doubanUrl: b.doubanUrl, doubanRating: b.doubanRating, ratingUpdatedAt: b.ratingUpdatedAt,
+    review: b.review, articleUrl: b.articleUrl, medium: b.medium || "paper", location: b.location || "",
+    notes: linked.get(b.id) || []
+  }));
+  const value = JSON.stringify(books);
+  if (new TextEncoder().encode(value).length > 1800000) fail("公开数据超过 1.8 MB，请缩减后再发布。", 413);
+  return { version: await hash(value), books };
+}
+async function release(env, body, rollback = false) {
+  const current = await env.PUBLIC_DB.prepare("SELECT version,json FROM publication WHERE id=1").first();
+  const pending = new Map();
+  let next;
+  if (rollback) {
+    const previous = await env.PUBLIC_DB.prepare("SELECT version,json FROM previous_publication WHERE id=1").first();
+    if (!previous) fail("\u76EE\u524D\u6CA1\u6709\u53EF\u6062\u590D\u7684\u516C\u5F00\u7248\u672C\u3002", 404);
+    next = JSON.parse(previous.json);
+    if (!current || next.version !== previous.version || await hash(JSON.stringify(next.books)) !== next.version)
+      fail("\u4E0A\u4E2A\u7248\u672C\u6821\u9A8C\u5931\u8D25\uFF0C\u5DF2\u505C\u6B62\u6062\u590D\u3002", 409);
+  } else next = await snapshot(await records(env.DB, "books"), await records(env.DB, "notes"), env.PUBLIC_DB, pending);
+  if (!body) {
+    const before = new Map((current ? JSON.parse(current.json).books : []).map((b) => [b.slug, JSON.stringify(b)]));
+    const added = next.books.filter((b) => !before.has(b.slug)).length;
+    const changed = next.books.filter((b) => before.has(b.slug) && before.get(b.slug) !== JSON.stringify(b)).length;
+    return { ...next, baseVersion: current?.version || "", diff: { added, changed, removed: before.size - next.books.length + added } };
+  }
+  if ((rollback || body.baseVersion !== void 0) && body.baseVersion !== (current?.version || "")) fail("\u5DF2\u6709\u65B0\u7248\u672C\uFF0C\u8BF7\u91CD\u65B0\u9884\u89C8\u3002", 409);
+  if (body.version !== next.version) fail("\u4E66\u67B6\u5DF2\u53D8\u5316\uFF0C\u8BF7\u91CD\u65B0\u9884\u89C8\u3002", 409);
+  const save = env.PUBLIC_DB.prepare("INSERT OR REPLACE INTO previous_publication(id,version,json) SELECT id,version,json FROM publication WHERE id=1 AND version=? AND version<>?").bind(current?.version || "", next.version);
+  const commit = env.PUBLIC_DB.prepare("INSERT INTO publication(id,version,json) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET version=excluded.version,json=excluded.json WHERE publication.version=?").bind(next.version, JSON.stringify(next), current?.version || "");
+  const [, r] = await env.PUBLIC_DB.batch([save, commit, ...coverStatements(env.PUBLIC_DB, next.version, pending)]);
+  if (!r.meta.changes) fail("\u5DF2\u6709\u65B0\u7248\u672C\uFF0C\u8BF7\u91CD\u65B0\u9884\u89C8\u3002", 409);
+  return { version: next.version, count: next.books.length };
+}
+__name(release, "release");
+
+// src/subject.js
+var maxBytes = 1024 * 1024;
+var validURL = __name((value) => typeof value === "string" && value !== "" && doubanSubject(value) === value, "validURL");
+var entities = {
+  amp: "&",
+  quot: '"',
+  apos: "'",
+  nbsp: " ",
+  lt: "<",
+  gt: ">",
+  middot: "\xB7",
+  ldquo: "\u201C",
+  rdquo: "\u201D",
+  lsquo: "\u2018",
+  rsquo: "\u2019",
+  hellip: "\u2026",
+  mdash: "\u2014",
+  ndash: "\u2013"
+};
+var unavailable = /登录豆瓣|豆瓣登录|登录验证|身份验证|安全验证|访问验证|验证码|异常请求|请求异常|访问异常|访问受限|禁止访问|请求过于频繁|页面不存在|条目不存在|captcha|access denied|forbidden/i;
+function plain(value = "") {
+  return value.replace(/<[^>]+>/g, "").replace(/&(#x[\da-f]+|#\d+|[a-z]+);/gi, (raw, name) => {
+    if (name[0] !== "#") return entities[name.toLowerCase()] ?? raw;
+    const code = Number(name[1].toLowerCase() === "x" ? "0x" + name.slice(2) : name.slice(1));
+    return code > 0 && code <= 1114111 && !(code >= 55296 && code <= 57343) ? String.fromCodePoint(code) : "";
+  }).replace(/\s+/g, " ").trim();
+}
+__name(plain, "plain");
+function attributes(tag) {
+  const values2 = Object.create(null);
+  for (const attr of tag.matchAll(/([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>"']+))/g)) {
+    values2[attr[1].toLowerCase()] = plain(attr[2] ?? attr[3] ?? attr[4]);
+  }
+  return values2;
+}
+__name(attributes, "attributes");
+var cover = __name((value) => isDoubanCover(value) ? value : "", "cover");
+function introText(value) {
+  if (typeof value !== "string") return "";
+  const text3 = value.replace(/<(script|style|template)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, "").replace(/<a\b[^>]*>\s*[（(]?\s*(?:展开|收起|显示全部|更多)\s*[）)]?\s*<\/a\s*>/gi, "").split(/<br\b[^>]*>|<\/(?:p|div)\s*>|\r?\n/gi).map((line) => plain(line).replace(/[\u0000-\u001f\u200b\uFEFF]/g, "")).filter(Boolean).join("\n");
+  if (/^(?:[.·…\s-]+|暂无(?:相关)?(?:内容)?(?:简介|介绍|信息|资料)?|未提供(?:简介)?)[。！!]*$/.test(text3)) return "";
+  return text3.slice(0, 6e3).replace(/[\ud800-\udbff]$/, "").trim();
+}
+__name(introText, "introText");
+function innerDiv(html, start) {
+  const tags = /<\/?div\b[^>]*>/gi;
+  tags.lastIndex = start;
+  let depth = 1, match;
+  while (match = tags.exec(html)) {
+    depth += match[0][1] === "/" ? -1 : 1;
+    if (!depth) return html.slice(start, match.index);
+  }
+  return "";
+}
+__name(innerDiv, "innerDiv");
+function contentIntro(page) {
+  const heading = /<h([2-4])\b[^>]*>([\s\S]{0,500}?)<\/h\1\s*>/gi;
+  let found = false;
+  for (const match of page.matchAll(heading)) {
+    if (plain(match[2]).replace(/[\s·•.：:]/g, "") !== "\u5185\u5BB9\u7B80\u4ECB") continue;
+    page = page.slice(match.index + match[0].length).split(/<h[1-6]\b/i, 1)[0];
+    found = true;
+    break;
+  }
+  const root = /<div\b[^>]*\bid\s*=\s*["']link-report["'][^>]*>/i.exec(page);
+  if (root) {
+    if (!found && /<h[2-4]\b/i.test(page.slice(0, root.index))) return "";
+    page = innerDiv(page, root.index + root[0].length);
+  } else if (!found) return "";
+  let expanded = false, first2 = "";
+  for (const match of page.matchAll(/<(span|div)\b[^>]*>/gi)) {
+    const classes = (attributes(match[0]).class || "").split(/\s+/);
+    if (match[1].toLowerCase() === "span") {
+      if (classes.includes("all")) expanded = true;
+      continue;
+    }
+    if (!classes.includes("intro") || !expanded && first2) continue;
+    const text3 = introText(innerDiv(page, match.index + match[0].length));
+    if (expanded && text3) return text3;
+    if (!first2) first2 = text3;
+  }
+  return first2;
+}
+__name(contentIntro, "contentIntro");
+function structuredBook(html, url, title, isbn) {
+  const result = {};
+  for (const [, literal] of html.matchAll(/<script\b[^>]*\btype\s*=\s*["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script\s*>/gi)) {
+    if (literal.length > 12e4) continue;
+    let data;
+    try {
+      data = JSON.parse(literal);
+    } catch {
+      continue;
+    }
+    for (const book2 of Array.isArray(data) ? data : [data]) {
+      if (book2?.["@type"] !== "Book" || book2.url && doubanSubject(book2.url) !== url) continue;
+      const code = normalizeISBN(book2.isbn);
+      if (isbn && code && isbn !== code) continue;
+      const identified = Boolean(book2.url || isbn && code === isbn);
+      if (!identified && book2.name !== title) continue;
+      if (identified) result.description ||= introText(book2.description);
+      for (const raw of Array.isArray(book2.image) ? book2.image : [book2.image]) {
+        result.coverUrl ||= cover(typeof raw === "string" ? raw : raw?.url);
+      }
+    }
+  }
+  return result;
+}
+__name(structuredBook, "structuredBook");
+function parseSubject(html, url) {
+  if (!validURL(url) || typeof html !== "string" || html.length > maxBytes) return null;
+  const source2 = html.replace(/<!--[\s\S]*?-->/g, "");
+  const page = source2.replace(/<(script|style|template)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, "");
+  const heading = plain(page.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i)?.[1]);
+  if (unavailable.test(heading) || /^(?:登录|豆瓣\s*[-·]\s*登录)/.test(heading) || /<(?:form|iframe)\b[^>]*(?:captcha|sec\.douban\.com|accounts\.douban\.com\/(?:passport\/)?login)/i.test(page)) return null;
+  const meta = Object.create(null);
+  let linked = false;
+  for (const [tag] of page.matchAll(/<(?:link|meta)\b[^>]*>/gi)) {
+    const attr = attributes(tag);
+    if (attr["http-equiv"]?.toLowerCase() === "refresh") return null;
+    const field2 = (attr.property || attr.name || "").toLowerCase();
+    const canonical = attr.rel?.toLowerCase().split(/\s+/).includes("canonical");
+    if (canonical || field2 === "og:url") {
+      if (doubanSubject(canonical ? attr.href : attr.content) !== url) return null;
+      linked = true;
+    }
+    if (field2 && attr.content && !meta[field2]) meta[field2] = attr.content;
+  }
+  if (meta["og:type"] && !/^books?(?:\.book)?$/i.test(meta["og:type"])) return null;
+  const shown = plain(page.match(/<(?:span|h1)\b[^>]*\bproperty\s*=\s*["']v:itemreviewed["'][^>]*>([\s\S]*?)<\/(?:span|h1)>/i)?.[1]);
+  const title = shown || meta["og:title"];
+  const info = page.match(/<div\b[^>]*\bid\s*=\s*["']info["'][^>]*>([\s\S]*?)<\/div\s*>/i)?.[1];
+  if (!title || unavailable.test(title) || !linked && !(shown && info)) return null;
+  const fields = Object.create(null);
+  for (const line of (info || "").split(/<br\b[^>]*>/i)) {
+    const match = /^([^:：]{1,15})\s*[:：]\s*(.+)$/.exec(plain(line));
+    if (match) fields[match[1].replace(/\s/g, "").toLowerCase()] = match[2].trim();
+  }
+  const identifiers = [fields.isbn, meta["book:isbn"], meta["og:book:isbn"]].filter(Boolean);
+  const codes = new Set(identifiers.map(normalizeISBN).filter(Boolean));
+  if (codes.size > 1) return null;
+  const average = page.match(/<(strong|span)\b[^>]*\bproperty\s*=\s*["']v:average["'][^>]*>([\s\S]*?)<\/\1>/i);
+  const score = plain(average?.[2]);
+  const doubanRating = /^(?:[0-9](?:\.\d)?|10(?:\.0)?)$/.test(score) ? Number(score) : null;
+  const mainPic = page.match(/<div\b[^>]*\bid\s*=\s*["']mainpic["'][^>]*>([\s\S]*?)<\/div\s*>/i)?.[1];
+  const image2 = mainPic?.match(/<img\b[^>]*>/i)?.[0] || "";
+  const isbn = [...codes][0] || "";
+  const structured = structuredBook(source2, url, title, isbn);
+  const description = contentIntro(page) || structured.description || "";
+  return {
+    title,
+    author: fields["\u4F5C\u8005"] || meta["book:author"] || "",
+    publisher: fields["\u51FA\u7248\u793E"] || meta["book:publisher"] || "",
+    publishedDate: fields["\u51FA\u7248\u5E74"] || fields["\u51FA\u7248\u65F6\u95F4"] || fields["\u51FA\u7248\u65E5\u671F"] || meta["books:release_date"] || "",
+    isbn,
+    doubanUrl: url,
+    doubanRating,
+    ratingUpdatedAt: doubanRating == null ? "" : new Date(Date.now() + 8 * 36e5).toISOString().slice(0, 10),
+    coverUrl: structured.coverUrl || cover(meta["og:image"]) || cover(attributes(image2).src),
+    description,
+    ...description ? { descriptionSource: "douban" } : {}
+  };
+}
+__name(parseSubject, "parseSubject");
+async function subject(url, onBlocked) {
+  const blocked = __name(() => {
+    onBlocked?.();
+    return null;
+  }, "blocked");
+  if (!validURL(url)) return null;
+  let reader;
+  try {
+    const response = await fetch(url, {
+      redirect: "manual",
+      signal: AbortSignal.timeout(8e3),
+      headers: { Accept: "text/html", "User-Agent": "fxleyu-personal-library/1.0 (+https://fxleyu.github.io/library/)" }
+    });
+    if (response.status !== 200 || response.redirected || response.url && response.url !== url || !/^text\/html(?:;|$)/i.test(response.headers.get("content-type") || "") || Number(response.headers.get("content-length")) > maxBytes || !response.body) {
+      await response.body?.cancel();
+      return [404, 410].includes(response.status) ? null : blocked();
+    }
+    reader = response.body.getReader();
+    const decoder = new TextDecoder("utf-8", { fatal: true });
+    let size = 0, html = "";
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) return parseSubject(html + decoder.decode(), url) || blocked();
+      size += value.byteLength;
+      if (size > maxBytes) return blocked();
+      html += decoder.decode(value, { stream: true });
+    }
+  } catch {
+    return blocked();
+  } finally {
+    await reader?.cancel().catch(() => {
+    });
+  }
+}
+__name(subject, "subject");
+
+// src/match.js
+var text = __name((value) => typeof value === "string" ? value.trim().normalize("NFKC").toLowerCase().replace(/\s+/g, " ") : "", "text");
+var compact = __name((value) => value.replace(/\.net\b/g, "dotnet").replace(/[^\p{L}\p{N}+#.]/gu, "").replace(/(?<!\d)\.|\.(?!\d)/g, ""), "compact");
+function authors(value) {
+  const clean = text(value).replace(/^作者\s*:?\s*/, "").replace(/[【〔〖[(](?:美|英|法|德|日|韩|俄|加|澳|意|荷|瑞典|以色列|中国|美国|英国|日本|加拿大|澳大利亚|香港|台湾|usa?|uk)[】〕〗\])]/g, "");
+  return clean.split(/\s*(?:[、/;＆&]|\band\b)\s*/u).map((name) => {
+    const plain2 = name.trim().replace(/(?:编著|主编|撰写|著|编|等)$/, "").trim();
+    const aliases = plain2.split(/[()\[\]【】]/).map((part) => {
+      const reversed = part.trim().match(/^([a-z.' -]+),\s*([a-z.' -]+)$/);
+      return compact(reversed ? reversed[2] + reversed[1] : part);
+    }).filter(Boolean);
+    return aliases;
+  }).filter((names2) => names2.length);
+}
+__name(authors, "authors");
+function authorMatch(a, b) {
+  if (!a.length || !b.length) return 0;
+  const smaller = a.length <= b.length ? a : b;
+  const rest = [...a.length <= b.length ? b : a];
+  for (const names2 of smaller) {
+    const i = rest.findIndex((other) => names2.some((name) => other.includes(name)));
+    if (i < 0) return -1;
+    rest.splice(i, 1);
+  }
+  return rest.length ? 1 : 2;
+}
+__name(authorMatch, "authorMatch");
+var roman = ["i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x", "xi", "xii"];
+function ordinal(raw) {
+  const value = raw.replace(/\s/g, "").replace(/两/g, "\u4E8C").replace(/〇/g, "\u96F6");
+  if (roman.includes(value)) return String(roman.indexOf(value) + 1);
+  const digits2 = value.replace(/[〇零一二三四五六七八九]/g, (c) => String("\u96F6\u4E00\u4E8C\u4E09\u56DB\u4E94\u516D\u4E03\u516B\u4E5D".indexOf(c)));
+  return digits2.replace(/^(\d)?十(\d)?/, (_, a, b) => (a || "1") + (b || "0")).replace(/^0+(?=\d)/, "");
+}
+__name(ordinal, "ordinal");
+function titleParts(value) {
+  const markers = { volume: [], edition: [], format: [] };
+  const mark = __name((key2, n) => {
+    markers[key2].push(ordinal(n));
+    return " ";
+  }, "mark");
+  const cleaned = text(value).replace(/[《》]/g, "").replace(
+    /(?:原书|原著)?\s*第?\s*([0-9]+[a-z]?|[ivx]+|[〇零一二两三四五六七八九十]+)\s*(版|卷|册|部|辑|集)/g,
+    (_, n, unit) => mark(unit === "\u7248" ? "edition" : "volume", n)
+  ).replace(/(?:卷|册|\bvol(?:ume)?\.?|\bpart)\s*([0-9]+[a-z]?|[ivx]+\b|[〇零一二两三四五六七八九十]+)/g, (_, n) => mark("volume", n)).replace(/\b(\d+)(?:st|nd|rd|th)?\s*(?:ed\.?|edition)\b/g, (_, n) => mark("edition", n)).replace(/([上中下])(?:册|卷|部)|\((上|中|下|续|续篇|前传|后传)\)/g, (_, a, b) => mark("volume", a || b)).replace(/(?:修订|增订|珍藏|精装|平装|纪念|英文|中文|中译|简体|繁体|插图|典藏|全彩)版/g, (word) => mark("format", word)).replace(/\(\s*\)/g, "").trim().replace(/[\s(·-]+([ivx]+|\d+[a-z]?)\)?(?=\s*(?:$|[:—–]))/g, (_, n) => mark("volume", n)).replace(/(\p{Script=Han})([ivx]+|\d+[a-z]?)(?=\s*(?:$|[:—–]))/gu, (_, last, n) => last + mark("volume", n)).replace(/([a-z])(\d+)(?=\s*(?:$|[:—–]))/g, (_, last, n) => last + mark("volume", n)).replace(/^(\p{Script=Han}{4,})[ -]+(?=\p{Script=Han})/u, "$1:").trim();
+  const parts = cleaned.split(/[:—–(]|\s+-\s+/).map(compact).filter(Boolean);
+  return { full: compact(cleaned), main: parts[0] || "", markers };
+}
+__name(titleParts, "titleParts");
+function compareTitles(a, b, partial) {
+  if (!a.full || !b.full) return null;
+  let missing = false;
+  for (const key2 of Object.keys(a.markers)) {
+    const first2 = a.markers[key2].join("/");
+    const second = b.markers[key2].join("/");
+    if (first2 && second && first2 !== second) return null;
+    if (first2 !== second) missing = true;
+  }
+  const same = a.full === b.full;
+  const main = a.main === b.main && (a.main === a.full || b.main === b.full);
+  if (!same && !main && !(partial && b.full.includes(a.full))) return null;
+  return { missing, rank: same ? 3 : main ? 2 : 1 };
+}
+__name(compareTitles, "compareTitles");
+function parseQuery(value) {
+  if (typeof value !== "string") return value || {};
+  const input = text(value);
+  if (input.includes("://")) return { doubanUrl: input };
+  if (/^isbn[- :\d]|^[\d\s‐‑–-]{9,}[\dx]$/i.test(input)) return { isbn: input };
+  return { title: input };
+}
+__name(parseQuery, "parseQuery");
+function rank(query2, candidates, partial) {
+  const q = parseQuery(query2);
+  const isbn = normalizeISBN(q.isbn);
+  const subject2 = doubanSubject(q.doubanUrl);
+  if (q.isbn != null && typeof q.isbn !== "string" || q.doubanUrl != null && typeof q.doubanUrl !== "string") return [];
+  if (text(q.isbn) && !isbn || text(q.doubanUrl) && !subject2 || !Array.isArray(candidates)) return [];
+  const identified = Boolean(isbn || subject2);
+  const title = titleParts(q.title);
+  const byline = authors(q.author);
+  if (!identified && !title.full) return [];
+  const short = Array.from(title.main).length < 4;
+  const result = [];
+  for (const book2 of candidates) {
+    if (!book2 || !text(book2.title)) continue;
+    if (isbn && isbn !== normalizeISBN(book2.isbn) || subject2 && subject2 !== doubanSubject(book2.doubanUrl)) continue;
+    const match = title.full ? compareTitles(title, titleParts(book2.title), partial) : { rank: 3, missing: false };
+    if (!match) continue;
+    const author = authorMatch(byline, authors(book2.author));
+    if (author < 0) continue;
+    const score = (match.rank === 1 ? 0 : 20 + match.rank) + author * 3 + (match.missing ? 0 : 8);
+    result.push({ book: book2, score, identified, author, short, missing: match.missing });
+  }
+  return result.sort((a, b) => b.score - a.score);
+}
+__name(rank, "rank");
+function findBooks(query2, candidates, limit = 8) {
+  const count2 = Number.isFinite(limit) ? Math.max(0, Math.floor(limit)) : 8;
+  return rank(query2, candidates, true).slice(0, count2).map((row) => row.book);
+}
+__name(findBooks, "findBooks");
+function matchBook(query2, candidates) {
+  const matches = rank(query2, candidates, false);
+  const best = matches[0];
+  if (!best) return null;
+  const { book: book2, identified, author, short, missing } = best;
+  if (matches.length > 1) {
+    return { book: book2, confidence: "ambiguous", notice: "\u6709\u591A\u4E2A\u5019\u9009\u7248\u672C\uFF0C\u8BF7\u6838\u5BF9 ISBN \u6216\u8C46\u74E3\u6761\u76EE\u3002" };
+  }
+  if (identified) return { book: book2, confidence: "exact" };
+  if (!short && author === 2 && !missing) return { book: book2, confidence: "likely" };
+  const notice = missing ? "\u5377\u518C\u6216\u7248\u6B21\u4FE1\u606F\u4E0D\u5168\uFF0C\u8BF7\u6838\u5BF9\u7248\u672C\u3002" : short ? "\u4E66\u540D\u8F83\u77ED\uFF0C\u8BF7\u6838\u5BF9\u4F5C\u8005\u548C\u7248\u672C\u3002" : "\u4F5C\u8005\u4FE1\u606F\u4E0D\u5168\uFF0C\u8BF7\u6838\u5BF9\u4F5C\u8005\u548C\u7248\u672C\u3002";
+  return { book: book2, confidence: "ambiguous", notice };
+}
+__name(matchBook, "matchBook");
+
+// src/sources.js
+var agent = "fxleyu-personal-library/1.0 (+https://fxleyu.github.io/library/)";
+async function byISBN(isbn) {
+  const r = await fetch("https://book.douban.com/isbn/" + isbn + "/", {
+    redirect: "manual",
+    signal: AbortSignal.timeout(4200),
+    headers: { "User-Agent": agent }
+  });
+  await r.body?.cancel();
+  if ([404, 410].includes(r.status)) return [];
+  const url = doubanSubject(r.headers.get("location"));
+  if (![301, 302, 303, 307, 308].includes(r.status) || !url) throw Error("source unavailable");
+  return [{ doubanUrl: url }];
+}
+__name(byISBN, "byISBN");
+async function suggestions(q) {
+  const url = new URL("https://book.douban.com/j/subject_suggest");
+  url.searchParams.set("q", q.isbn || q.title);
+  const res = await fetch(url, {
+    redirect: "manual",
+    signal: AbortSignal.timeout(4800),
+    headers: { Accept: "application/json", "User-Agent": agent }
+  });
+  if (!res.ok || Number(res.headers.get("content-length")) > 12e4) {
+    await res.body?.cancel();
+    throw Error("source unavailable");
+  }
+  const data = await res.json();
+  if (!Array.isArray(data)) throw Error("invalid response");
+  const seen = new Set(), choices = [];
+  for (const item of data.slice(0, 10)) {
+    const title = typeof item?.title === "string" ? item.title.trim() : "";
+    if (!/^[1-9][0-9]{0,16}$/.test(item?.id) || !title || title.length > 400 || /[\x00-\x1f<>]|:\/\//.test(title)) continue;
+    const doubanUrl = "https://book.douban.com/subject/" + item.id + "/";
+    if (seen.has(doubanUrl)) continue;
+    seen.add(doubanUrl);
+    choices.push({ title, doubanUrl, coverUrl: isDoubanCover(item.pic) ? item.pic : "" });
+  }
+  return choices;
+}
+__name(suggestions, "suggestions");
+function compatible(a, b) {
+  if (a.isbn && b.isbn && a.isbn !== b.isbn || a.doubanUrl && b.doubanUrl && a.doubanUrl !== b.doubanUrl) return false;
+  if (!matchBook({ title: a.title, author: a.author }, [b])) return false;
+  if (!a.isbn || !b.isbn) {
+    if (a.publisher && b.publisher && a.publisher.trim() !== b.publisher.trim()) return false;
+    const year = __name((book2) => book2.publishedDate?.match(/\d{4}/)?.[0], "year");
+    if (year(a) && year(b) && year(a) !== year(b)) return false;
+  }
+  return true;
+}
+__name(compatible, "compatible");
+function precise(q, b) {
+  if (b.suggestion) return false;
+  if (q.isbn || q.doubanUrl) return (!q.isbn || q.isbn === b.isbn) && (!q.doubanUrl || q.doubanUrl === b.doubanUrl);
+  return Boolean((!q.author || b.author) && matchBook(q, [b]));
+}
+__name(precise, "precise");
+function publicSource() {
+  let stopped = false;
+  const memo = new Map();
+  const conflicts = new Set();
+  async function detail(url) {
+    if (!memo.has(url)) {
+      if (stopped) return null;
+      memo.set(url, subject(url, () => {
+        stopped = true;
+      }));
+    }
+    const book2 = await memo.get(url);
+    if (!book2) return null;
+    return { ...book2, verified: true, provider: "\u8C46\u74E3", sources: [{ url, title: "\u8C46\u74E3\u56FE\u4E66\u6761\u76EE" }] };
+  }
+  __name(detail, "detail");
+  return {
+    conflicts,
+    async search(q, manual) {
+      if (q.doubanUrl) {
+        const book2 = await detail(q.doubanUrl);
+        if (q.isbn && book2?.isbn && book2.isbn !== q.isbn) conflicts.add(q);
+        return book2 && (!q.isbn || book2.isbn === q.isbn) ? [book2] : [];
+      }
+      if (stopped) return [];
+      let choices;
+      try {
+        choices = await suggestions(q);
+      } catch {
+        stopped = true;
+        return [];
+      }
+      if (!q.isbn) {
+        let ranked = findBooks({ title: q.title }, choices);
+        if (!ranked.length) {
+          const main = q.title.split(/[（(：:—]|\s+-\s+/)[0].trim();
+          if (main !== q.title && main.length >= 3) {
+            try {
+              ranked = findBooks({ title: q.title }, await suggestions({ title: main }));
+            } catch {
+              stopped = true;
+              return [];
+            }
+          }
+        }
+        choices = ranked;
+      }
+      const selected = [], suggested = [], exact = new Set();
+      for (const choice2 of choices.slice(0, manual ? q.isbn ? 5 : 8 : q.author ? 2 : 1)) {
+        const book2 = await detail(choice2.doubanUrl);
+        if (book2 && (q.isbn ? book2.isbn === q.isbn : findBooks({ title: q.title }, [book2]).length)) {
+          selected.push({ ...book2, coverUrl: book2.coverUrl || (compatible(book2, choice2) ? choice2.coverUrl : "") });
+          if (precise(q, book2)) exact.add(book2.isbn || book2.doubanUrl);
+        } else if (!book2 && !q.isbn && choice2.coverUrl) {
+          suggested.push({
+            ...choice2,
+            provider: "\u8C46\u74E3",
+            verified: false,
+            suggestion: true,
+            doubanRating: null,
+            ratingUpdatedAt: "",
+            sources: [{ title: "\u8C46\u74E3\u4E66\u76EE\u5EFA\u8BAE", url: choice2.doubanUrl }]
+          });
+        }
+        if (q.isbn && selected.length || !manual && matchBook(q, selected) || exact.size >= 5) break;
+      }
+      if (q.isbn && !selected.length && !stopped) {
+        try {
+          const [entry] = await byISBN(q.isbn);
+          const book2 = entry && await detail(entry.doubanUrl);
+          if (book2?.isbn === q.isbn) selected.push(book2);
+        } catch {
+          stopped = true;
+        }
+      }
+      return [...selected, ...suggested];
+    },
+    async check(b, q) {
+      const draft = typeof b.description === "string" ? b.description.trim().slice(0, 600) : "";
+      b = { ...b, description: draft, descriptionSource: draft ? "ai" : "" };
+      const item = b.doubanUrl ? await detail(b.doubanUrl) : null;
+      if (!item) {
+        if (q.isbn && b.isbn !== q.isbn || q.doubanUrl && q.doubanUrl !== b.doubanUrl) return null;
+        if (!q.isbn && !q.doubanUrl && !findBooks({ title: q.title }, [b]).length) return null;
+        return { ...b, coverUrl: isDoubanCover(b.coverUrl) ? b.coverUrl : "", doubanRating: null, ratingUpdatedAt: "", verified: false, provider: "OpenAI \u8054\u7F51" };
+      }
+      if (q.isbn && q.isbn !== item.isbn || q.doubanUrl && q.doubanUrl !== item.doubanUrl) return null;
+      if (!q.isbn && !q.doubanUrl && !findBooks({ title: q.title }, [item]).length) return null;
+      if (!compatible(item, b)) return item;
+      return {
+        ...item,
+        category: item.category || b.category,
+        description: item.description || b.description,
+        descriptionSource: item.description ? item.descriptionSource : b.descriptionSource,
+        coverUrl: item.coverUrl || (isDoubanCover(b.coverUrl) ? b.coverUrl : ""),
+        sources: b.sources?.length ? b.sources : item.sources
+      };
+    }
+  };
+}
+__name(publicSource, "publicSource");
+
+// src/resolve.js
+function field(value, limit = 256) {
+  if (value == null) return "";
+  if (typeof value !== "string" || value.length > limit || /[\x00-\x1f]/.test(value)) fail("\u4E66\u76EE\u4FE1\u606F\u683C\u5F0F\u9519\u8BEF\u3002");
+  return value.trim();
+}
+__name(field, "field");
+function query(item, manual) {
+  if (!item || typeof item !== "object" || item.source === "weread") fail("\u4EC5\u53EF\u67E5\u8BE2\u4E2A\u4EBA\u4E66\u76EE\u3002");
+  const raw = field(manual ? item.q : item.title, 400);
+  const doubanUrl = manual ? doubanSubject(raw) : "";
+  const number = manual && !doubanUrl ? raw : field(item.isbn, 80);
+  const isbn = normalizeISBN(number);
+  if (!manual && number && !isbn) return null;
+  if (doubanUrl && number && !isbn) fail("\u8BF7\u6838\u5BF9\u539F\u4E66 ISBN\u3002");
+  if (!isbn && manual && (/^isbn(?:[-‐‑–— :：]|\d)/i.test(raw.normalize("NFKC")) || /^\d{9,12}[\dX]$/i.test(raw.replace(/[\s-]/g, "")))) fail("\u8BF7\u6838\u5BF9 ISBN\u3002");
+  const title = (manual && (isbn || doubanUrl) ? field(item.title, 400) : raw).replace(/^《([^《》]+)》$/, "$1").trim();
+  const author = field(item.author, 500);
+  if ([title, author].some((v) => /:\/\/|^(?:file|javascript|data|mailto|ftp|http|https):|^\/\//i.test(v)))
+    fail("\u4EC5\u652F\u6301\u8C46\u74E3\u56FE\u4E66\u6761\u76EE\u94FE\u63A5\u3001\u4E66\u540D\u6216 ISBN\u3002");
+  if (!title && !isbn && !doubanUrl) {
+    if (manual) fail("\u8BF7\u8F93\u5165\u4E66\u540D\u3001ISBN \u6216\u8C46\u74E3\u56FE\u4E66\u94FE\u63A5\u3002");
+    return null;
+  }
+  return { title, author, isbn, doubanUrl };
+}
+__name(query, "query");
+function referenceBook({ title, author, publisher, publishedDate, isbn, category, description, descriptionSource, coverUrl, doubanUrl, doubanRating, ratingUpdatedAt }) {
+  coverUrl = catalogCover(coverUrl);
+  const sources = doubanUrl ? [{ title: "\u9986\u5185\u8BB0\u5F55 \xB7 \u8C46\u74E3\u6761\u76EE", url: doubanUrl }] : [];
+  return { title, author, publisher, publishedDate, isbn, category, description, descriptionSource, coverUrl, doubanUrl, doubanRating, ratingUpdatedAt, sources, provider: "\u9986\u5185\u8BB0\u5F55" };
+}
+__name(referenceBook, "referenceBook");
+function unique(rows) {
+  const result = [], seen = new Map();
+  const aliases = new Map();
+  for (const b of rows) {
+    if (b.isbn && b.doubanUrl && (b.verified === true || b.provider === "\u9986\u5185\u8BB0\u5F55")) {
+      aliases.set(b.isbn, b);
+      aliases.set(b.doubanUrl, b);
+    }
+  }
+  for (const b of [...rows.filter((b2) => !b2.suggestion), ...rows.filter((b2) => b2.suggestion)]) {
+    const keys = [b.isbn, b.doubanUrl].filter(Boolean);
+    if (keys.length === 1) {
+      const pair = aliases.get(keys[0]);
+      if (pair && compatible(pair, b)) keys.push(b.isbn ? pair.doubanUrl : pair.isbn);
+    }
+    if (!keys.length) keys.push(JSON.stringify([b.title, b.author, b.publisher, b.publishedDate]).normalize("NFKC").toLowerCase().replace(/\s/g, ""));
+    const hit = keys.map((k) => seen.get(k)).find(Boolean);
+    if (hit) {
+      if (!b.isbn && !b.doubanUrl || !compatible(hit, b)) continue;
+      if (b.provider !== "\u9986\u5185\u8BB0\u5F55") {
+        for (const k of ["category", "coverUrl"]) if (!hit[k] && b[k]) hit[k] = b[k];
+        if (b.description && (!hit.description || b.descriptionSource === "douban" && hit.descriptionSource !== "douban")) {
+          hit.description = b.description;
+          hit.descriptionSource = b.descriptionSource;
+          if (b.descriptionSource === "douban") hit.doubanUrl = b.doubanUrl;
+        }
+        hit.sources = [...new Map([...hit.sources || [], ...b.sources || []].map((x) => [x.url, x])).values()];
+      }
+      continue;
+    }
+    const record = { ...b };
+    result.push(record);
+    for (const key2 of keys) seen.set(key2, record);
+  }
+  return result;
+}
+__name(unique, "unique");
+function rankManual(q, rows) {
+  if (q.isbn || q.doubanUrl) return unique(rows).slice(0, 1);
+  const exact = [], uncertain = [], other = [];
+  for (const provider of ["\u8C46\u74E3", "OpenAI \u8054\u7F51", "Open Library", "\u9986\u5185\u8BB0\u5F55"]) {
+    const group = rows.filter((b) => b.provider === provider);
+    const byTitle = findBooks({ title: q.title }, group, group.length);
+    for (const b of byTitle) {
+      if (precise(q, b)) exact.push(b);
+      else if (matchBook(q, [b])) uncertain.push(b);
+      else other.push(b);
+    }
+  }
+  return unique([...exact, ...uncertain, ...other]).slice(0, 5);
+}
+__name(rankManual, "rankManual");
+function draftBook({ title, author, isbn }) {
+  return { title, author, isbn, provider: "AI \u7B80\u4ECB\u8349\u7A3F", verified: false };
+}
+__name(draftBook, "draftBook");
+async function fillSynopses(rows, describe, id2, notices) {
+  if (!describe) return;
+  const missing = rows.filter((b) => b?.title && !b.description?.trim() && !b.suggestion);
+  if (!missing.length) return;
+  const input = missing.map(({ title, author, isbn }) => ({ title, author: author || "", isbn: normalizeISBN(isbn) }));
+  try {
+    const res = await describe(id2, input);
+    const data = await res.json();
+    if (!res.ok || !Array.isArray(data.descriptions) || data.descriptions.length !== missing.length) throw Error();
+    for (const [index, book2] of missing.entries()) {
+      const value = data.descriptions[index];
+      if (typeof value !== "string" || !value.trim() || value.length > 600) continue;
+      book2.description = value.trim();
+      book2.descriptionSource = "ai";
+    }
+    if (missing.some((b) => !b.description)) notices.add("\u90E8\u5206\u56FE\u4E66\u7F3A\u5C11\u53EF\u9760\u8D44\u6599\uFF0C\u7B80\u4ECB\u5DF2\u7559\u7A7A\u3002");
+  } catch {
+    notices.add("AI \u7B80\u4ECB\u6682\u4E0D\u53EF\u7528\uFF0C\u5DF2\u4FDD\u7559\u5176\u4ED6\u4E66\u76EE\u4FE1\u606F\u3002");
+  }
+}
+__name(fillSynopses, "fillSynopses");
+async function resolveBooks(env, body, manual, online2, describe) {
+  const inputs = manual ? [body] : body.books;
+  if (!Array.isArray(inputs) || !inputs.length || inputs.length > 4) fail("\u8BF7\u6BCF\u6B21\u67E5\u8BE2 1 \u81F3 4 \u672C\u4E66\u3002");
+  const items = inputs.map((item) => query(item, manual));
+  const library = (await records(env.DB, "books")).filter((b) => b.source !== "weread" && !(manual && body.excludeId && body.excludeId === b.id)).map(referenceBook);
+  const local = items.map((q) => q ? findBooks(q, library) : []);
+  const lists = items.map(() => []);
+  const notices = new Set(), pending = [];
+  const source2 = publicSource();
+  const assisted = body.ai === true && env.VISION_ENABLED === "true" && env.VISION;
+  const supplement = manual && Object.hasOwn(body, "title");
+  let draft = assisted ? describe : null;
+  for (const [i, q] of items.entries()) {
+    if (!q || !manual && body.ai !== true) continue;
+    if (!manual) {
+      const hit = matchBook(q, local[i]);
+      if (hit && hit.book.isbn && hit.book.publisher && hit.book.doubanUrl && hit.book.description && (hit.confidence !== "ambiguous" || hit.book.title === q.title && local[i].length === 1)) continue;
+    }
+    lists[i] = unique(await source2.search(q, manual));
+    if (source2.conflicts.has(q)) return { books: [], notice: "\u8C46\u74E3\u6761\u76EE\u4E0E\u539F ISBN \u4E0D\u4E00\u81F4\uFF0C\u8BF7\u6838\u5BF9\u540E\u5206\u522B\u67E5\u627E\u3002" };
+    const verified = lists[i].filter((b) => precise(q, b));
+    const target = q.isbn || q.doubanUrl ? 1 : 5;
+    if (manual ? verified.length < target || supplement && body.needCategory !== false && verified.some((b) => !b.category) : !matchBook(q, lists[i].filter((b) => !b.suggestion))) pending.push(i);
+  }
+  if (assisted && pending.length) {
+    try {
+      const res = await online2(body.requestId, pending.map((i) => items[i]));
+      const data = await res.json();
+      if (res.ok && Array.isArray(data.results)) {
+        for (const [pos, i] of pending.entries()) {
+          const rows = [];
+          for (const b of (data.results[pos] || []).slice(0, 5)) {
+            const book2 = await source2.check(b, items[i]);
+            if (book2) rows.push(book2);
+          }
+          lists[i] = unique([...lists[i], ...rows]);
+        }
+      } else {
+        draft = null;
+        notices.add(data.error || "\u8054\u7F51\u67E5\u4E66\u6682\u4E0D\u53EF\u7528\u3002");
+      }
+    } catch (err) {
+      draft = null;
+      if (err.status === 400 || err.status === 429 && !lists.some((rows) => rows.length) && !local.some((rows) => rows.length)) throw err;
+      notices.add("OpenAI \u67E5\u8BE2\u672A\u5B8C\u6210\uFF0C\u5DF2\u4FDD\u7559\u5176\u4ED6\u6765\u6E90\u7684\u7ED3\u679C\u3002");
+    }
+  }
+  for (const [i, q] of items.entries()) {
+    if (!q || !manual && (body.ai !== true || lists[i].some((b) => !b.suggestion) || local[i].length)) continue;
+    if (q.doubanUrl && !q.isbn || !q.isbn && q.title.length > 256 || lists[i].filter((b) => precise(q, b)).length >= (q.isbn ? 1 : 5)) continue;
+    try {
+      const res = await lookup(q.isbn || q.title, env);
+      const books = findBooks(q.doubanUrl ? { isbn: q.isbn, title: q.title, author: q.author } : q.isbn ? { isbn: q.isbn } : { title: q.title }, res.books);
+      if (q.doubanUrl && books.length) notices.add("\u4EC5\u6309 ISBN \u6838\u5BF9\uFF0C\u8C46\u74E3\u6761\u76EE\u4ECD\u9700\u786E\u8BA4\u3002");
+      lists[i].push(...books.map((b) => ({ ...b, description: "", descriptionSource: "", provider: "Open Library" })));
+    } catch (err) {
+      if (err.status === 400) throw err;
+      if (!manual) break;
+    }
+  }
+  if (manual) {
+    const q = items[0];
+    const books = rankManual(q, [...lists[0], ...local[0]]);
+    if (!books.length && supplement && q.isbn && q.title) {
+      const coverOnly = { title: q.title, author: q.author, isbn: q.isbn, provider: "Google Books" };
+      await supplementCovers([coverOnly]);
+      if (coverOnly.coverUrl) books.push(coverOnly);
+    } else await supplementCovers(books);
+    if (!books.length && q.title && draft) {
+      const original = draftBook(q);
+      await fillSynopses([original], draft, body.requestId, notices);
+      if (original.description) books.push(original);
+    } else await fillSynopses(books, draft, body.requestId, notices);
+    if (books.some((b) => b.descriptionSource === "ai")) notices.add("\u672A\u53D6\u5F97\u5BF9\u5E94\u7684\u8C46\u74E3\u5185\u5BB9\u7B80\u4ECB\uFF0CAI \u751F\u6210\u7684\u90E8\u5206\u8BF7\u6838\u5BF9\u3002");
+    if (!books.length && q.doubanUrl) return { books, doubanUrl: q.doubanUrl, notice: "\u65E0\u6CD5\u6838\u5B9E\u8BE5\u7248\uFF0C\u8BF7\u6253\u5F00\u8C46\u74E3\u6761\u76EE\u6838\u5BF9\u3002" };
+    notices.add(books.length ? "\u627E\u5230 " + books.length + " \u4E2A\u5019\u9009\u3002" : "\u6CA1\u6709\u53EF\u6838\u5B9E\u7684\u4E66\u76EE\uFF0C\u8BF7\u5C1D\u8BD5 ISBN \u6216\u8C46\u74E3\u6761\u76EE\u94FE\u63A5\u3002");
+    if (books.some((b) => b.suggestion)) notices.add("\u8C46\u74E3\u5EFA\u8BAE\u4EC5\u63D0\u4F9B\u4E66\u540D\u548C\u5C01\u9762\uFF0C\u7248\u672C\u5F85\u6838\u5BF9\u3002");
+    if (books.some((b) => b.verified === false)) notices.add("\u8054\u7F51\u7ED3\u679C\u8BF7\u6838\u5BF9\u6765\u6E90\uFF0C\u672A\u6838\u5B9E\u7684\u8C46\u74E3\u8BC4\u5206\u7559\u7A7A\u3002");
+    return { books, notice: [...notices].join(" ") };
+  }
+  for (const [i, rows] of lists.entries()) lists[i] = unique([...rows, ...local[i]]);
+  const matches = items.map((q, i) => {
+    if (!q) return null;
+    const hit = matchBook(q, lists[i]);
+    if (hit?.book.verified === false) return { ...hit, confidence: "ambiguous", notice: "\u68C0\u7D22\u5230\u76F8\u5173\u6765\u6E90\uFF0C\u5C1A\u672A\u786E\u8BA4\u7248\u672C\uFF0C\u8BF7\u6253\u5F00\u6838\u5BF9\u3002" };
+    if (hit) return hit;
+    if (q.isbn) {
+      const same = lists[i].find((b) => b.isbn === q.isbn);
+      if (same) return { book: same, confidence: "ambiguous", notice: "ISBN \u76F8\u540C\uFF0C\u4E66\u540D\u6216\u4F5C\u8005\u4E0E\u7167\u7247\u4E0D\u540C\u3002\u8BF7\u6838\u5BF9\u539F\u56FE\u3002" };
+      return null;
+    }
+    if (q.title && q.author && !q.isbn) {
+      const partial2 = matchBook({ ...q, author: "" }, lists[i]);
+      if (partial2) return { ...partial2, confidence: "ambiguous", notice: "\u4E66\u540D\u76F8\u4F3C\uFF0C\u4F46\u4F5C\u8005\u6709\u5DEE\u5F02\u3002" };
+    }
+    const partial = findBooks({ title: q.title }, lists[i], 1)[0];
+    if (partial) return { book: partial, confidence: "ambiguous", notice: "\u4EC5\u90E8\u5206\u4E66\u540D\u76F8\u540C\uFF0C\u8BF7\u786E\u8BA4\u4E66\u540D\u3001\u518C\u6570\u548C\u4F5C\u8005\u3002" };
+    return null;
+  });
+  if (body.ai === true) {
+    const selected = matches.map((m) => m?.book).filter(Boolean);
+    const extra = items.map((q, i) => draft && !matches[i] && !lists[i].length && q?.title && (q.author || q.isbn) ? draftBook(q) : null);
+    const candidates = [...selected, ...extra.filter(Boolean)];
+    await Promise.all([supplementCovers(selected), fillSynopses(candidates, draft, body.requestId, notices)]);
+    for (const [i, book2] of extra.entries()) {
+      if (book2?.description) matches[i] = { book: book2, confidence: "ambiguous", notice: "\u672A\u627E\u5230\u53EF\u6838\u5B9E\u7684\u7248\u672C\uFF0C\u4EC5\u63D0\u4F9B AI \u7B80\u4ECB\u8349\u7A3F\u3002" };
+    }
+    if (candidates.some((b) => b.descriptionSource === "ai")) notices.add("\u90E8\u5206\u7B80\u4ECB\u7531 AI \u751F\u6210\uFF0C\u8BF7\u6838\u5BF9\u540E\u91C7\u7528\u3002");
+  }
+  return { matches, notice: [...notices].join(" ") };
+}
+__name(resolveBooks, "resolveBooks");
+
+// src/weread.js
+var gateway = "https://i.weread.qq.com/api/agent/gateway";
+var version = "1.0.7";
+var message = "\u5FAE\u4FE1\u8BFB\u4E66\u54CD\u5E94\u4E0D\u5B8C\u6574\uFF0C\u8BF7\u7A0D\u540E\u91CD\u65B0\u8BFB\u53D6\u3002";
+var failure2 = __name((message2, status = 502) => Object.assign(new Error(message2), { status }), "failure");
+var text2 = __name((value) => typeof value === "string" ? value.trim() : "", "text");
+var id = __name((value) => Number.isSafeInteger(value) ? String(value) : text2(value), "id");
+var count = __name((value) => Number.isSafeInteger(value) && value > 0 ? value : 0, "count");
+function entries(value) {
+  if (!Array.isArray(value) || value.some((row) => !row || typeof row !== "object" || Array.isArray(row))) {
+    throw failure2(message);
+  }
+  return value;
+}
+__name(entries, "entries");
+function readerLink(...sources) {
+  for (const field2 of ["readerLink", "deepLink"]) {
+    for (const item of sources) {
+      const link2 = text2(item?.[field2]);
+      if (/^(?:https:\/\/(?:[a-z\d-]+\.)*weread\.qq\.com\/|weread:\/\/)[^\s\\]+$/i.test(link2)) return link2;
+    }
+  }
+  return "";
+}
+__name(readerLink, "readerLink");
+async function call(env, api_name, fields = {}) {
+  let response;
+  try {
+    response = await fetch(gateway, {
+      method: "POST",
+      redirect: "manual",
+      signal: AbortSignal.timeout(12e3),
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + env.WEREAD_API_KEY },
+      body: JSON.stringify({ api_name, skill_version: version, ...fields })
+    });
+  } catch {
+    throw failure2("\u6682\u65F6\u65E0\u6CD5\u8FDE\u63A5\u5FAE\u4FE1\u8BFB\u4E66\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u3002");
+  }
+  if (response.status === 429) throw failure2("\u5FAE\u4FE1\u8BFB\u4E66\u8BF7\u6C42\u53D7\u9650\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u3002", 429);
+  if (response.status === 401 || response.status === 403) {
+    throw failure2("\u5FAE\u4FE1\u8BFB\u4E66\u6388\u6743\u65E0\u6548\u6216\u5DF2\u64A4\u9500\uFF0C\u8BF7\u91CD\u65B0\u8FDE\u63A5\u3002", 503);
+  }
+  if (!response.ok) throw failure2("\u5FAE\u4FE1\u8BFB\u4E66\u670D\u52A1\u6682\u4E0D\u53EF\u7528\u3002");
+  const result = await response.json().catch(() => null);
+  if (!result || typeof result !== "object") throw failure2(message);
+  if (result.errcode != null && Number(result.errcode) !== 0) {
+    throw failure2("\u5FAE\u4FE1\u8BFB\u4E66\u672A\u80FD\u5B8C\u6210\u8BFB\u53D6\uFF0C\u8BF7\u68C0\u67E5\u6388\u6743\u6216\u7A0D\u540E\u91CD\u8BD5\u3002");
+  }
+  const body = result.data ?? result;
+  if (!body || typeof body !== "object") throw failure2(message);
+  if (body.errcode != null && Number(body.errcode) !== 0) throw failure2("\u5FAE\u4FE1\u8BFB\u4E66\u8BFB\u53D6\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u6388\u6743\u3002");
+  return body;
+}
+__name(call, "call");
+async function pages(env, api, key2, initial, cursor, nextValue) {
+  const rows = [];
+  const seen = new Set();
+  let params = initial;
+  for (let page = 0; page < 35; page++) {
+    const result = await call(env, api, params);
+    rows.push(...entries(result[key2]));
+    if (result.hasMore == null || Number(result.hasMore) === 0) return rows;
+    if (Number(result.hasMore) !== 1) throw failure2(message);
+    const next = Number(nextValue(result));
+    if (!Number.isSafeInteger(next) || next <= 0 || seen.has(next) || !result[key2].length) {
+      throw failure2("\u5FAE\u4FE1\u8BFB\u4E66\u5206\u9875\u4E2D\u65AD\uFF0C\u672A\u53D6\u5F97\u5B8C\u6574\u8BB0\u5F55\u3002");
+    }
+    seen.add(next);
+    params = { ...initial, [cursor]: next };
+  }
+  throw failure2("\u5FAE\u4FE1\u8BFB\u4E66\u8FD4\u56DE\u5185\u5BB9\u8FC7\u591A\uFF0C\u672C\u6B21\u672A\u53D6\u5168\u3002\u8BF7\u7F29\u5C0F\u8BFB\u53D6\u8303\u56F4\u3002");
+}
+__name(pages, "pages");
+function book(item, medium, externalId, status) {
+  return {
+    title: text2(item.title || item.name),
+    author: text2(item.author || item.authorName),
+    publisher: "",
+    publishedDate: "",
+    isbn: "",
+    category: text2(item.category),
+    status,
+    description: text2(item.intro),
+    coverUrl: /^https:\/\//.test(item.cover) ? item.cover : "",
+    doubanUrl: "",
+    doubanRating: null,
+    ratingUpdatedAt: "",
+    sourceUrl: readerLink(item),
+    externalId,
+    medium,
+    source: "weread"
+  };
+}
+__name(book, "book");
+async function shelf(env) {
+  const result = await call(env, "/shelf/sync");
+  if (result.books == null && result.albums == null && !result.mp) throw failure2(message);
+  const books = entries(result.books ?? []).map((item) => book(
+    item,
+    "ebook",
+    id(item.bookId),
+    Number(item.finishReading) === 1 ? "finished" : item.readUpdateTime > 0 ? "reading" : "unread"
+  ));
+  const albums = entries(result.albums ?? []).map((row) => {
+    const item = row.albumInfo || {};
+    const albumId = id(item.albumId);
+    return book(
+      item,
+      "audio",
+      albumId ? "album:" + albumId : "",
+      row.albumInfoExtra?.lectureReadUpdateTime > 0 ? "reading" : "unread"
+    );
+  });
+  const hasArticles = Boolean(result.mp && Object.keys(result.mp).length);
+  return {
+    books: [...books, ...albums],
+    ebookCount: books.length,
+    albumCount: albums.length,
+    hasArticles,
+    total: books.length + albums.length + Number(hasArticles)
+  };
+}
+__name(shelf, "shelf");
+async function notebooks(env) {
+  const rows = await pages(
+    env,
+    "/user/notebooks",
+    "books",
+    { count: 100 },
+    "lastSort",
+    (result) => result.books.at(-1)?.sort
+  );
+  const books = rows.map((row) => {
+    const value = row.book || {};
+    const highlightCount = count(row.noteCount);
+    const reviewCount = count(row.reviewCount);
+    const bookmarkCount = count(row.bookmarkCount);
+    return {
+      ...book(value, "ebook", id(row.bookId || value.bookId), Number(row.markedStatus) === 1 ? "finished" : "reading"),
+      sourceUrl: readerLink(row, value),
+      highlightCount,
+      reviewCount,
+      bookmarkCount,
+      totalNoteCount: highlightCount + reviewCount + bookmarkCount
+    };
+  });
+  return { books, total: books.length };
+}
+__name(notebooks, "notebooks");
+async function notes(env, bookId) {
+  if (!/^[a-zA-Z0-9_-]{1,160}$/.test(bookId)) throw failure2("\u8BF7\u9009\u62E9\u4E00\u672C\u5FAE\u4FE1\u8BFB\u4E66\u7535\u5B50\u4E66\u3002", 400);
+  const [marks, reviews] = await Promise.all([
+    call(env, "/book/bookmarklist", { bookId }),
+    pages(
+      env,
+      "/review/list/mine",
+      "reviews",
+      { bookid: bookId, count: 100 },
+      "synckey",
+      (result) => result.synckey
+    )
+  ]);
+  const chapters = new Map(entries(marks.chapters ?? []).map((row) => [id(row.chapterUid), row]));
+  const notes2 = [];
+  const known = new Set();
+  function add(item, kind, remoteId, content, quote) {
+    if (!content && !quote) return;
+    const externalId = remoteId ? [bookId, kind, remoteId].join(":") : "";
+    if (externalId && known.has(externalId)) return;
+    if (externalId) known.add(externalId);
+    const chapter = chapters.get(id(item.chapterUid));
+    notes2.push({
+      title: text2(marks.book?.title),
+      content,
+      quote,
+      chapter: text2(item.chapterName) || text2(chapter?.title),
+      tags: [],
+      externalId,
+      sourceUrl: readerLink(item, chapter, marks.book),
+      kind,
+      source: "weread"
+    });
+  }
+  __name(add, "add");
+  for (const entry of entries(marks.updated)) {
+    if (Number(entry.type ?? 1) !== 1) continue;
+    add(entry, "highlight", id(entry.bookmarkId), "", text2(entry.markText));
+  }
+  for (const row of reviews) {
+    const entry = row.review;
+    if (!entry) throw failure2(message);
+    add(entry, "thought", id(entry.reviewId), text2(entry.content), text2(entry.abstract));
+  }
+  return { notes: notes2 };
+}
+__name(notes, "notes");
+async function weread(action, params, env = {}) {
+  if (env.WEREAD_ENABLED !== "true" || !env.WEREAD_API_KEY) {
+    throw failure2("\u5FAE\u4FE1\u8BFB\u4E66\u5C1A\u672A\u542F\u7528\uFF0C\u8BF7\u5148\u6838\u5B9E\u6388\u6743\u8303\u56F4\u548C\u514D\u8D39\u6761\u4EF6\u5E76\u5B8C\u6210\u8FDE\u63A5\u3002", 503);
+  }
+  switch (action) {
+    case "shelf":
+      return shelf(env);
+    case "notebooks":
+      return notebooks(env);
+    case "notes":
+      return notes(env, id(params?.bookId));
+    default:
+      throw failure2("\u4E0D\u652F\u6301\u8BE5\u5FAE\u4FE1\u8BFB\u4E66\u64CD\u4F5C\u3002", 400);
+  }
+}
+__name(weread, "weread");
+
+// src/admin.js
+var liveUrl = "https://fxleyu.github.io/library/";
+var json = __name((data, status = 200) => Response.json(data, { status }), "json");
+var denied = __name(() => json({ error: "\u8BF7\u4F7F\u7528\u9986\u4E3B\u8D26\u53F7\u767B\u5F55\u3002" }, 401), "denied");
+var coverHosts = "https://fxleyu.github.io/img/library/";
+var allowedAssets = new Set(["/", "/index.html", "/admin.css", "/admin.js", "/common.js", "/books.js", "/reading.js"]);
+var loginPage = '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>\u9986\u4E3B\u767B\u5F55 \xB7 FXLEYU</title><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{background:#fdfcf9;color:#202735;margin:0 auto;padding:18vh 8vw;max-width:40rem;font:16px/1.9 system-ui}h1{font:600 2.15rem/1.5 Songti SC,serif}header{border-bottom:1px solid #ddd;padding-bottom:18px;font-weight:700}a{color:#315eb5;text-decoration:none}p{color:#5e6778}.login{display:inline-block;padding:7px 20px;background:#315eb5;color:#fff;border-radius:5px;margin:12px 0 24px}</style><header><a href="' + liveUrl + '">FXLEYU\u3000/\u3000\u4E2A\u4EBA\u56FE\u4E66\u9986</a></header><main><h1>\u9986\u4E3B\u767B\u5F55</h1><p>\u7BA1\u7406\u85CF\u4E66\u4EC5\u9650\u9986\u4E3B\u3002\u6D4F\u89C8\u516C\u5F00\u4E66\u67B6\u65E0\u9700\u767B\u5F55\u3002</p><a class="login" href="/auth/login">\u4F7F\u7528 GitHub \u767B\u5F55</a><br><a href="' + liveUrl + '">\u524D\u5F80\u516C\u5F00\u4E66\u67B6 \u2192</a></main></html>';
+var online = __name(async () => {
+  try {
+    const r = await fetch(liveUrl + "version.json", { redirect: "manual", signal: AbortSignal.timeout(3e3), cf: { cacheTtl: 0 } });
+    const v = r.ok && (await r.json()).version;
+    if (typeof v === "string" && /^[a-f0-9]{64}$/.test(v)) return v;
+  } catch {
+  }
+  return "";
+}, "online");
+async function parse(req, max) {
+  if (Number(req.headers.get("content-length")) > max) fail("\u63D0\u4EA4\u5185\u5BB9\u8FC7\u5927\u3002", 413);
+  if (!req.body) fail("\u7F3A\u5C11\u8BF7\u6C42\u6B63\u6587\u3002");
+  const reader = req.body.getReader(), decoder = new TextDecoder();
+  let text3 = "", size = 0;
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) {
+      await reader.cancel();
+      fail("\u63D0\u4EA4\u5185\u5BB9\u8FC7\u5927\u3002", 413);
+    }
+    text3 += decoder.decode(value, { stream: true });
+  }
+  let data;
+  try {
+    data = JSON.parse(text3 + decoder.decode());
+  } catch {
+    fail("JSON \u683C\u5F0F\u9519\u8BEF\u3002");
+  }
+  if (!data || typeof data !== "object" || Array.isArray(data)) fail("\u8BF7\u6C42\u683C\u5F0F\u9519\u8BEF\u3002");
+  return data;
+}
+__name(parse, "parse");
+async function recognize(env, body) {
+  if (env.VISION_ENABLED !== "true" || !env.VISION) fail("\u8BC6\u522B\u5DF2\u6682\u505C\u3002", 503);
+  const { requestId, image: image2 } = body;
+  if (!/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(requestId) || typeof image2 !== "string" || !image2.startsWith("data:image/jpeg;base64,/9j/") || image2.length > 2796230) fail("\u8BF7\u91CD\u65B0\u9009\u62E9\u5C0F\u4E8E 2 MiB \u7684 JPEG \u56FE\u7247\u3002");
+  return paidCall(env, requestId, "recognize", { image: image2 });
+}
+__name(recognize, "recognize");
+async function paidCall(env, requestId, kind, input) {
+  if (typeof requestId !== "string" || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(requestId)) fail("\u65E0\u6548\u7684\u8BF7\u6C42\u6807\u8BC6\u3002");
+  const isSearch = kind === "research" || kind === "describe";
+  const prefix = kind === "describe" ? "search:description:" : isSearch ? "search:" : "";
+  if (kind === "describe") requestId = "description:" + requestId;
+  const t = Date.now(), d = new Date(t);
+  const day = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+  const month = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1);
+  const row = await env.DB.prepare(
+    "INSERT OR IGNORE INTO ai_calls(id,started,status,model) SELECT ?,?,'pending',? WHERE NOT EXISTS(SELECT 1 FROM ai_calls WHERE started>? AND status='pending' AND (model LIKE 'search:%')=?) AND (SELECT count(*) FROM ai_calls WHERE started>? AND (model LIKE 'search:%')=?)<? AND (SELECT count(*) FROM ai_calls WHERE started>=? AND (model LIKE 'search:%')=?)<? AND (SELECT count(*) FROM ai_calls WHERE started>=? AND (model LIKE 'search:%')=?)<? AND (SELECT coalesce(sum(coalesce(tokens_in+tokens_out,?)),0) FROM ai_calls WHERE started>=? AND (model LIKE 'search:%')=?)<=?"
+  ).bind(
+    requestId,
+    t,
+    prefix + "pending",
+    t - 105e3,
+    +isSearch,
+    t - 6e4,
+    +isSearch,
+    isSearch ? 8 : 3,
+    day,
+    +isSearch,
+    isSearch ? 30 : 20,
+    month,
+    +isSearch,
+    100,
+    isSearch ? 32e3 : 12e3,
+    month,
+    +isSearch,
+    isSearch ? 1468e3 : 488e3
+  ).run();
+  if (!row.meta.changes) fail("\u8BF7\u52FF\u91CD\u590D\u63D0\u4EA4\u3002\u8BF7\u7B49\u5F85\u4E0A\u6B21\u8BF7\u6C42\u5B8C\u6210\uFF0C\u6216\u68C0\u67E5\u5F53\u65E5\u548C\u5F53\u6708\u7528\u91CF\u3002", 429);
+  let r, data;
+  try {
+    r = await env.VISION.fetch("https://internal/" + kind, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) });
+    data = await r.json();
+  } catch {
+    await env.DB.prepare("UPDATE ai_calls SET status='unknown',elapsed=? WHERE id=?").bind(Date.now() - t, requestId).run();
+    fail("OpenAI \u670D\u52A1\u672A\u8FD4\u56DE\u7ED3\u679C\uFF0C\u8BF7\u6838\u5BF9\u7528\u91CF\u540E\u518D\u8BD5\u3002", 502);
+  }
+  await env.DB.prepare("UPDATE ai_calls SET status=?, elapsed=?,tokens_in=?,tokens_out=?,model=? WHERE id=?").bind(
+    r.ok ? "ok" : r.status === 504 ? "unknown" : "failed",
+    Date.now() - t,
+    data.usage?.input_tokens ?? null,
+    data.usage?.output_tokens ?? null,
+    prefix + (data.model || "unknown"),
+    requestId
+  ).run();
+  return json(data, r.status);
+}
+__name(paidCall, "paidCall");
+async function handle(req, env) {
+  const user = await authenticate(req, env);
+  if (user instanceof Response) return user;
+  const path = new URL(req.url).pathname, method = req.method;
+  if (!user) {
+    if (path === "/" && method === "GET") return new Response(loginPage, { headers: { "Content-Type": "text/html; charset=utf-8" } });
+    return denied();
+  }
+  if (method === "GET") {
+    if (path === "/api/cover") return coverResponse(req);
+    if (allowedAssets.has(path)) return env.ASSETS.fetch(req);
+    if (path === "/api/state" || path === "/api/export") {
+      const [books, notes2] = await Promise.all([records(env.DB, "books"), records(env.DB, "notes")]);
+      if (path === "/api/export") return json({
+        format: 1,
+        createdAt: (new Date()).toISOString(),
+        books,
+        notes: notes2,
+        checksum: await hash(JSON.stringify({ books, notes: notes2 }))
+      });
+      const [current, liveVersion] = await Promise.all([env.PUBLIC_DB.prepare("SELECT version FROM publication WHERE id=1").first(), online()]);
+      return json({
+        ...user,
+        books,
+        notes: notes2,
+        liveUrl,
+        liveVersion,
+        version: current?.version || "",
+        ai: !!env.VISION && env.VISION_ENABLED === "true",
+        weread: !!env.WEREAD_API_KEY && env.WEREAD_ENABLED === "true"
+      });
+    }
+    if (path === "/api/preview") return json(await release(env));
+    if (path === "/api/previous") return json(await release(env, null, true));
+  }
+  if (method === "POST") {
+    const body = await parse(req, path === "/api/restore" ? 20 * 1024 * 1024 : path === "/api/recognize" ? 28e5 : 4e6);
+    if (path === "/api/books") return json(await insert(env.DB, body.books, []));
+    if (path === "/api/notes") return json(await insert(env.DB, [], body.notes));
+    if (path === "/api/releases") return json(await release(env, body));
+    if (path === "/api/rollback") return json(await release(env, body, true));
+    if (path === "/api/restore") {
+      const { books, notes: notes2, checksum } = body;
+      if (checksum && checksum !== await hash(JSON.stringify({ books, notes: notes2 }))) fail("\u5907\u4EFD\u6821\u9A8C\u5931\u8D25\uFF0C\u672A\u5199\u5165\u3002");
+      return json(await insert(env.DB, books, notes2, true));
+    }
+    if (path === "/api/lookup" || path === "/api/enrich") {
+      return json(await resolveBooks(
+        env,
+        body,
+        path === "/api/lookup",
+        (id2, queries) => paidCall(env, id2, "research", { queries }),
+        (id2, books) => paidCall(env, id2, "describe", { books })
+      ));
+    }
+    if (path === "/api/recognize") return recognize(env, body);
+    const match = path.match(/^\/api\/weread\/(shelf|notebooks|notes)$/);
+    if (match) return json(await weread(match[1], body, env));
+  }
+  const item = path.match(/^\/api\/(books|notes)\/([a-z0-9_-]{1,100})$/i);
+  if (item && (method === "PUT" || method === "DELETE")) {
+    const table = item[1].toLowerCase();
+    return json(await change(env.DB, table, item[2], method === "PUT" ? await parse(req, 4e5) : null, method));
+  }
+  return json({ error: "\u9875\u9762\u6216\u63A5\u53E3\u4E0D\u5B58\u5728\u3002" }, 404);
+}
+__name(handle, "handle");
+var admin_default = {
+  async fetch(req, env) {
+    let res;
+    try {
+      res = await handle(req, env);
+    } catch (e) {
+      if (Number.isInteger(e.status) && e.status >= 400 && e.status <= 599) res = json({ error: e.message }, e.status);
+      else if (/FOREIGN KEY/.test(e.message)) res = json({ error: "\u8BF7\u5148\u89E3\u9664\u5173\u8054\u7B14\u8BB0\u6216\u6838\u5BF9\u6240\u9009\u85CF\u4E66\u3002" }, 409);
+      else if (/UNIQUE constraint/.test(e.message)) res = json({ error: "\u8BE5\u4E66\u6216\u7B14\u8BB0\u5DF2\u5B58\u5728\uFF0C\u8BF7\u52FF\u91CD\u590D\u5F55\u5165\u3002" }, 409);
+      else res = json({ error: "\u6682\u65F6\u65E0\u6CD5\u5B8C\u6210\u8BF7\u6C42\uFF0C\u8BF7\u5237\u65B0\u540E\u6838\u5BF9\u6570\u636E\u3002" }, 503);
+    }
+    const out = new Response(res.body, res);
+    out.headers.set("Cache-Control", "private, no-store");
+    out.headers.set("X-Robots-Tag", "noindex, nofollow, noarchive");
+    out.headers.set("Referrer-Policy", "no-referrer");
+    out.headers.set("X-Content-Type-Options", "nosniff");
+    out.headers.set("X-Frame-Options", "DENY");
+    out.headers.set("Permissions-Policy", "microphone=(), geolocation=()");
+    out.headers.set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: " + coverHosts + "; connect-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'");
+    return out;
+  }
+};
+export {
+  admin_default as default,
+  recognize
+};

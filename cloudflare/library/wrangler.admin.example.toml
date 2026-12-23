@@ -1,0 +1,34 @@
+name = "fxleyu-library-admin"
+main = "admin.mjs"
+compatibility_date = "2026-06-01"
+workers_dev = true
+preview_urls = false
+keep_vars = true
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = true
+
+[vars]
+ORIGIN = "https://fxleyu-library-admin.fxleyu.workers.dev"
+# Optional features default to off when the variables are absent.
+# Keep existing dashboard settings unless explicitly changing them.
+# VISION_ENABLED = "true"
+# WEREAD_ENABLED = "true"
+
+[[services]]
+binding = "VISION"
+service = "fxleyu-library-vision"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "fxleyu-library-private-v1"
+database_id = "REPLACE_WITH_PRIVATE_D1_ID"
+migrations_dir = "./migrations/private"
+
+[[d1_databases]]
+binding = "PUBLIC_DB"
+database_name = "fxleyu-library-published-v1"
+database_id = "REPLACE_WITH_PUBLISHED_D1_ID"
+migrations_dir = "./migrations/public"

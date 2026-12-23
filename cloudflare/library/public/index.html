@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <meta name="referrer" content="no-referrer">
+  <title>个人图书馆 · 馆主管理 | FXLEYU</title>
+  <link rel="stylesheet" href="/admin.css">
+  <script type="module" src="/admin.js"></script>
+</head>
+<body>
+  <p id="loading" class="wrap" role="status">正在验证登录状态… <a href="/">重新加载</a></p>
+  <div id="workspace" hidden>
+    <header>
+      <div class="wrap top">
+        <a href="/" class="brand">
+          <svg width="45" height="40" viewBox="0 0 50 44" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M6 21Q7 11 10 4L19 12Q24 11 30 12L39 4Q43 12 43 20C50 36 37 39 25 39S1 36 6 21Z" fill="#fff"/>
+            <path d="M2 23l6 2m-6 5 6-1m34-4 6-2m-6 6 6 1M21 24q4-2 8 0"/>
+            <circle cx="15.5" cy="24" r="6.4"/><circle cx="34" cy="24" r="6.4"/>
+            <path d="M16 24v1m17-1v1m-9 5h2l-1 1z" stroke-width="3"/>
+          </svg>
+          FXLEYU
+        </a>
+        <nav aria-label="管理导航">
+          <a href="#books">藏书</a>
+          <a href="#notes">笔记</a>
+          <a href="#weread">微信读书</a>
+          <a href="#backup">备份</a>
+          <a href="#publish">发布</a>
+        </nav>
+        <div class="account"><span id="user"></span><button class="link" id="logout">退出</button></div>
+      </div>
+    </header>
+    <main id="main" class="wrap"></main>
+    <footer class="wrap"><span>FXLEYU　/　个人图书馆</span><a id="live" rel="noreferrer" target="_blank">访问公开书架 ↗</a></footer>
+    <div id="result" hidden role="status" aria-live="polite"></div>
+  </div>
+</body>
+</html>

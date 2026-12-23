@@ -1,0 +1,11 @@
+name = "fxleyu-library-snapshot"
+main = "snapshot.mjs"
+compatibility_date = "2026-06-01"
+workers_dev = true
+preview_urls = false
+
+[[d1_databases]]
+binding = "PUBLIC_DB"
+database_name = "fxleyu-library-published-v1"
+database_id = "REPLACE_WITH_PUBLISHED_D1_ID"
+migrations_dir = "./migrations/public"
