@@ -161,6 +161,10 @@ library_wrangler secret put OPENAI_API_KEY --config wrangler.vision.local.toml
 
 ## 5. 验收、发布与回滚
 
+发布预览分别显示书目与笔记大小、新增封面的大小和批次。管理端在馆主确认后才创建发布库的 `publication_cover_stage` 暂存表。每批最多 1 MB 原图，单张超过 1 MB 的封面单独处理，单张仍限制在 2 MB 内。暂存封面无法通过快照接口访问。所有批次写完后，在同一个 D1 事务内核对书架版本和封面数量，保存上一版，再切换书目和封面。只需更新管理 Worker 和静态资源。
+
+暂存失败可直接重试。若最终提交结果不明，请先刷新发布页，核对已提交版本再决定是否重试。中断遗留的暂存记录会在下次暂存时清理超过一小时的部分。若已启用 Workers Logs，可按 `library.release` 和页面排查码检索阶段、错误类别和批次数量。应用的这条错误日志不记录书名、笔记、图片、密钥或 D1 原始错误。
+
 1. 未登录访问管理站首页应显示 GitHub 登录入口，访问 `/admin.js` 和 `/api/state` 应返回 401。匿名访问[快照清单](https://fxleyu-library-snapshot.fxleyu.workers.dev/release/manifest) 应返回 403。
 2. 馆主登录后，进入「发布」先看逐书增改与撤下清单，再展开完整预览。对微信已设为私密的图书，选择下次撤下或单独确认保留。核对所选图书的阅读状态、封面、载体、评价、藏本位置、馆内关联笔记及开启公开的微信读书划线、章节想法和单本统计。未选择的书、未关联笔记和账号汇总统计不进入快照。关闭或删除已上线的内容后，须重新确认发布并等待 Pages 更新。
 3. 要手动触发构建，在 [Actions](https://github.com/fxleyu/fxleyu.github.io/actions/workflows/pages.yml) 选择 `master` 并运行工作流，或在仓库执行 `gh workflow run pages.yml --ref master`。定时检查设在每小时第 17 分钟，版本未变时跳过。生产构建拉取最新快照并校验封面摘要，不会回写仓库中的样本。

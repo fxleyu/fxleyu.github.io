@@ -38,7 +38,7 @@ function setup(t) {
   DB.raw.prepare('INSERT INTO sessions VALUES(?,?)').run(hash(actor),Date.now()+60000);
   const env={DB,PUBLIC_DB,ORIGIN:site};
   const requests=[], unexpected=[];
-  const settings={art:bytes(1)};
+  const settings={art:bytes(1),images:new Map()};
   const token=job();
   t.mock.method(globalThis,'fetch',async (url, init) => {
     const req=new Request(url, init);
@@ -49,6 +49,7 @@ function setup(t) {
     if(req.url===opts.ACTIONS_ID_TOKEN_REQUEST_URL+'?audience=fxleyu-library' && auth==='Bearer test-runner') return Response.json({value:token});
     if(u.origin===snapshotSite && auth==='Bearer '+token && req.redirect==='error') return snapshot.fetch(req,{PUBLIC_DB});
     if(req.url===remote && !auth) return new Response(settings.art,{headers:{'Content-Type':'image/jpeg'}});
+    if(!auth && settings.images.has(req.url)) return new Response(settings.images.get(req.url),{headers:{'Content-Type':'image/jpeg'}});
     if(u.origin==='https://fxleyu.github.io' && u.pathname==='/library/version.json' && !auth) return Response.json({version:settings.live});
     unexpected.push(u.pathname);
     throw new Error('Offline fixture: unhandled fetch');
@@ -294,6 +295,113 @@ test('changed, invalid or oversized cover cannot change the catalog; SQL failure
   await api('releases',await api('preview'),503);
   assert.equal((await pullLibrary(opts)).version,preview.version);
   assert.equal(db.prepare('SELECT version FROM previous_publication').get().version,old);
+});
+test('49 to 98 books: staged covers stay private, survive retries and roll back with the catalog',async t=>{
+  const {api,env,db,settings,publish,fetchRelease}=setup(t);
+  const previous=seed(db,sample);
+  const rows=Array.from({length:98},(_,i)=>{
+    const entry={id:'b'+i,slug:'b'+i,title:'Book '+i,description:'书'.repeat(330),public:true};
+    if(i<49) return {...entry,coverUrl:i<43?upload(i):''};
+    if(i>=95) return entry;
+    const coverUrl=remote.replace('s100.jpg','s'+i+'.jpg');
+    const art=Buffer.alloc(i===73?1_000_001:50_000,i);
+    art.set([255,216,255]);
+    art.set([255,217],art.length-2);
+    settings.images.set(coverUrl,art);
+    return {...entry,coverUrl};
+  });
+  const staged=()=>db.prepare('SELECT count(*) AS n FROM publication_cover_stage').get().n;
+  const stored=()=>db.prepare('SELECT count(*) AS n FROM publication_covers').get().n;
+  const backup=()=>db.prepare('SELECT version FROM previous_publication').get().version;
+  await api('restore',{books:rows.slice(0,49),notes:[]});
+  const original=await publish();
+  assert.equal(original.books.length,49);
+  assert.equal(stored(),43);
+  await api('restore',{books:rows.slice(49),notes:[]});
+  const draft=await api('preview');
+  assert.deepEqual(draft.diff,{added:49,changed:0,removed:0});
+  assert.deepEqual(draft.coverPlan,{count:46,bytes:3_250_001,batches:4});
+  assert.equal(draft.books.filter(b=>b.coverUrl).length,89);
+  const body={baseVersion:draft.baseVersion,version:draft.version};
+  const checkOriginal=async()=>{
+    assert.equal(staged(),0);
+    assert.equal(stored(),43);
+    assert.equal(backup(),previous);
+    assert.deepEqual(await pullLibrary(opts),original);
+  };
+  assert.equal(stored(),43);
+  assert.equal(backup(),previous);
+
+  // Measure actual binary bindings, independent of statement order and SQL formatting.
+  const sizes=new WeakMap(), batches=[];
+  const prepare=env.PUBLIC_DB.prepare.bind(env.PUBLIC_DB);
+  t.mock.method(env.PUBLIC_DB,'prepare',(sql,args=[])=>{
+    const statement=prepare(sql,args);
+    sizes.set(statement,args.filter(v=>v instanceof Uint8Array).map(v=>v.byteLength));
+    return statement;
+  });
+  const batch=env.PUBLIC_DB.batch.bind(env.PUBLIC_DB);
+  let duringFailure;
+  t.mock.method(env.PUBLIC_DB,'batch',async statements=>{
+    const blobs=statements.flatMap(stmt=>sizes.get(stmt)||[]);
+    if(blobs.length) {
+      batches.push(blobs);
+      if(!duringFailure && batches.length===2) {
+        const {path}=db.prepare('SELECT path FROM publication_cover_stage LIMIT 1').get();
+        const response=await fetchRelease('covers/'+path.split('/').at(-1));
+        duringFailure={staged:staged(),stored:stored(),status:response.status};
+        throw new Error('offline staging failure');
+      }
+    }
+    return batch(statements);
+  });
+  const errors=[];
+  t.mock.method(console,'error',message=>errors.push(JSON.parse(message)));
+  const aborted=await api('releases',body,503);
+  assert.match(aborted.error,/第 2 \/ 4 批封面暂存失败/);
+  assert.match(errors[0].ref,/^[0-9a-f]{8}$/);
+  assert.ok(aborted.error.includes(errors[0].ref));
+  assert.deepEqual(errors,[{event:'library.release',ref:errors[0].ref,step:'stage',batch:2,
+    reason:'database',...draft.coverPlan}]);
+  assert.equal(batches.length,2);
+  assert.deepEqual(duringFailure,{staged:batches[0].length,stored:43,status:404});
+  await checkOriginal();
+
+  // A lost staged image must not turn into a release with a broken cover.
+  db.exec(`CREATE TRIGGER lose_cover AFTER INSERT ON publication_cover_stage
+    WHEN length(NEW.bytes)>1000000 BEGIN
+      DELETE FROM publication_cover_stage WHERE token=NEW.token AND path=NEW.path;
+    END`);
+  await api('releases',body,409);
+  db.exec('DROP TRIGGER lose_cover');
+  await checkOriginal();
+
+  db.exec("CREATE TRIGGER fail_promotion BEFORE INSERT ON publication_covers BEGIN SELECT RAISE(ABORT,'promotion failed'); END");
+  const failed=await api('releases',body,503);
+  assert.equal(errors[1].step,'commit');
+  assert.ok(failed.error.includes(errors[1].ref));
+  assert.doesNotMatch(JSON.stringify([aborted,failed,errors]),/offline staging failure|promotion failed|Book \d|https:|SELECT/i);
+  db.exec('DROP TRIGGER fail_promotion');
+  await checkOriginal();
+
+  batches.length=0;
+  assert.equal((await api('releases',body)).count,98);
+  assert.deepEqual(batches.flat().sort((a,b)=>a-b),[...Array(45).fill(50_000),1_000_001]);
+  assert.ok(batches.every(b=>b.length===1 || b.reduce((sum,n)=>sum+n,0)<=1_000_000));
+  assert.equal(staged(),0);
+  assert.equal(stored(),89);
+  assert.equal(backup(),original.version);
+  assert.deepEqual((await pullLibrary(opts)).books,draft.books);
+  batches.length=0;
+  await api('releases',body,409);
+  await api('releases',{version:draft.version,baseVersion:draft.version});
+  assert.deepEqual(batches,[]);
+  assert.equal(backup(),original.version);
+  assert.deepEqual(await publish(true),original);
+  assert.equal(staged(),0);
+  const newPath=draft.books.find(b=>b.slug==='b73').coverUrl;
+  assert.equal((await fetchRelease('covers/'+newPath.split('/').at(-1))).status,404);
+  assert.equal((await publish(true)).version,draft.version);
 });
 test('manifest, catalog and cover routes require trusted Actions identity',async t=>{
   const {api,publish,fetchRelease}=setup(t);

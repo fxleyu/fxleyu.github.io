@@ -1110,22 +1110,98 @@ async function resolveCovers(rows, db, pending) {
   for (let i = 0; i < unique.length; i += 4) await Promise.all(unique.slice(i, i + 4).map(resolve));
   return paths;
 }
-function coverStatements(db, version, pending) {
-  // Include covers in the same batch as the compare-and-swap of the catalog.
-  const statements = [db.prepare("CREATE TABLE IF NOT EXISTS publication_covers(path TEXT PRIMARY KEY, source_hash TEXT NOT NULL, bytes BLOB NOT NULL)")];
-  for (const [path, asset] of pending) {
-    statements.push(db.prepare("INSERT OR REPLACE INTO publication_covers(path,source_hash,bytes) SELECT ?,?,? WHERE EXISTS (SELECT 1 FROM publication WHERE id=1 AND version=?)")
-      .bind(path, asset.source, asset.bytes.buffer, version));
+// D1 serializes binary bindings as arrays of numbers. Limit the input to
+// each batch *before* calling bind(). A valid larger image travels alone.
+function planCovers(pending) {
+  const groups=[];
+  let batch=[], bytes=0, total=0;
+  // Downloads finish in arbitrary order. Group by size so a preview and
+  // its unchanged submission always report the same number of batches.
+  const covers=[...pending].sort((a,b)=>b[1].bytes.byteLength-a[1].bytes.byteLength);
+  for (const [path,{source,bytes:art}] of covers) {
+    if (batch.length && (bytes+art.byteLength>1_000_000 || batch.length>=64)) {
+      groups.push(batch);
+      batch=[];
+      bytes=0;
+    }
+    batch.push({path,source,art});
+    bytes+=art.byteLength;
+    total+=art.byteLength;
   }
+  if (batch.length) groups.push(batch);
+  return {groups, summary:{count:pending.size,bytes:total,batches:groups.length}};
+}
+const stageSchema=`CREATE TABLE IF NOT EXISTS publication_cover_stage(
+  token TEXT NOT NULL, path TEXT NOT NULL, source_hash TEXT NOT NULL, bytes BLOB NOT NULL,
+  created_at INTEGER NOT NULL, PRIMARY KEY(token,path))`;
+
+function releaseFailure(error, step, summary, batch) {
+  // D1 errors may include bound values. Never log raw errors, titles or URLs.
+  const text=String(error?.message || "")+" "+String(error?.cause || "");
+  const reason=/too large|too big|413|memory|bytes/i.test(text) ? "size" :
+    /too many|quota|rate limit/i.test(text) ? "quota" :
+    /timed? ?out/i.test(text) ? "timeout" : "database";
+  const ref=crypto.randomUUID().slice(0,8);
+  console.error(JSON.stringify({event:"library.release",ref,step,reason,batch,...summary}));
+  const message=step==="stage" ? "第 "+batch+" / "+summary.batches+" 批封面暂存失败，本次未发布，请重试。" :
+    "未能确认书架版本是否写入，请先刷新发布页核对上线状态。";
+  fail(message+"（排查码 "+ref+"）",503);
+}
+
+async function storeRelease(db, base, next, {groups,summary}) {
+  const token=crypto.randomUUID();
+  const staged=groups.length>0;
+  const discard=()=>db.prepare("DELETE FROM publication_cover_stage WHERE token=?").bind(token);
+  let batch=0, step="stage", result;
+  try {
+    for (const group of groups) {
+      batch++;
+      const sql=batch===1 ? [db.prepare(stageSchema),
+        db.prepare("DELETE FROM publication_cover_stage WHERE created_at < unixepoch()-3600")] : [];
+      for (const {path,source,art} of group) {
+        sql.push(db.prepare(`INSERT INTO publication_cover_stage(token,path,source_hash,bytes,created_at)
+          VALUES(?,?,?,?,unixepoch())`).bind(token,path,source,art.buffer));
+      }
+      await db.batch(sql);
+    }
+    step="commit";
+    // The stage is invisible to preview, the snapshot service and rollback.
+    // Both version writes must have the same completeness guard. A missing
+    // batch must not even overwrite the previously saved rollback version.
+    const guard=staged ? "(SELECT count(*) FROM publication_cover_stage WHERE token=?)=?" : "1";
+    const args=staged ? [token,summary.count] : [];
+    const save=db.prepare(`INSERT OR REPLACE INTO previous_publication(id,version,json)
+      SELECT id,version,json FROM publication WHERE id=1 AND version=? AND version<>? AND ${guard}`)
+      .bind(base,next.version,...args);
+    const commit=db.prepare(`INSERT INTO publication(id,version,json) SELECT 1,?,? WHERE ${guard}
+      ON CONFLICT(id) DO UPDATE SET version=excluded.version,json=excluded.json WHERE publication.version=?`)
+      .bind(next.version,JSON.stringify(next),...args,base);
+    const statements=[save,commit,db.prepare("CREATE TABLE IF NOT EXISTS publication_covers(path TEXT PRIMARY KEY, source_hash TEXT NOT NULL, bytes BLOB NOT NULL)")];
+    if (staged) {
+      statements.push(db.prepare(`INSERT OR REPLACE INTO publication_covers(path,source_hash,bytes)
+        SELECT path,source_hash,bytes FROM publication_cover_stage WHERE token=? AND ${guard}
+        AND EXISTS(SELECT 1 FROM publication WHERE id=1 AND version=?)`).bind(token,...args,next.version),discard());
+    }
+    statements.push(pruneCovers(db,next.version));
+    result=await db.batch(statements);
+  } catch (error) {
+    if (staged) {
+      try { await discard().run(); } catch { /* Next staging pass expires orphaned rows. */ }
+    }
+    releaseFailure(error,step,summary,batch);
+  }
+  if (!result[1].meta.changes) fail("当前版本已变化或暂存封面不完整，请重新预览。",409);
+}
+
+function pruneCovers(db, version) {
   // Keep the previous release usable for rollback. Withdrawn images are never
   // served unless the active release still references them.
-  statements.push(db.prepare(`DELETE FROM publication_covers WHERE path NOT IN (
+  return db.prepare(`DELETE FROM publication_covers WHERE path NOT IN (
     SELECT json_extract(b.value,'$.coverUrl') FROM publication p, json_each(p.json,'$.books') b
     UNION SELECT json_extract(c.value,'$.coverUrl') FROM publication p, json_each(p.json,'$.books') b, json_each(b.value,'$.copies') c
     UNION SELECT json_extract(b.value,'$.coverUrl') FROM previous_publication p, json_each(p.json,'$.books') b
     UNION SELECT json_extract(c.value,'$.coverUrl') FROM previous_publication p, json_each(p.json,'$.books') b, json_each(b.value,'$.copies') c
-  ) AND EXISTS (SELECT 1 FROM publication WHERE id=1 AND version=?)`).bind(version));
-  return statements;
+  ) AND EXISTS (SELECT 1 FROM publication WHERE id=1 AND version=?)`).bind(version);
 }
 function publishedReview(book) {
   if (book.source !== "weread-shelf") return book.review;
@@ -1274,6 +1350,7 @@ async function release(env, body, rollback = false) {
   } else next = await snapshot(rows, await records(env.DB, "notes"), env.PUBLIC_DB, pending);
   const sourcePrivate = new Set(rows.filter(b=>b.wereadSync?.sourcePrivate).map(b=>b.slug));
   const copies=releaseCopies(next.books);
+  const plan=planCovers(pending);
   const conflicts = copies.filter(b=>sourcePrivate.has(b.slug)).map(b=>b.slug);
   if (!body) {
     const before = new Map((current ? releaseCopies(JSON.parse(current.json).books) : []).map(b=>[b.slug,b]));
@@ -1295,16 +1372,13 @@ async function release(env, body, rollback = false) {
     }
     for (const old of before.values()) { diff.removed++; changes.push({kind:"removed",slug:old.slug,old}); }
     return { ...next, books:copies, baseVersion:current?.version || "", diff, changes, conflicts,
-      bytes:new TextEncoder().encode(JSON.stringify(next.books)).length };
+      bytes:new TextEncoder().encode(JSON.stringify(next.books)).length, coverPlan:plan.summary };
   }
   if (conflicts.length && JSON.stringify(body.confirmPrivate) !== JSON.stringify(conflicts))
     fail("请重新核对在微信读书中设为私密的书。",409);
   if ((rollback || body.baseVersion !== void 0) && body.baseVersion !== (current?.version || "")) fail("\u5DF2\u6709\u65B0\u7248\u672C\uFF0C\u8BF7\u91CD\u65B0\u9884\u89C8\u3002", 409);
   if (body.version !== next.version) fail("\u4E66\u67B6\u5DF2\u53D8\u5316\uFF0C\u8BF7\u91CD\u65B0\u9884\u89C8\u3002", 409);
-  const save = env.PUBLIC_DB.prepare("INSERT OR REPLACE INTO previous_publication(id,version,json) SELECT id,version,json FROM publication WHERE id=1 AND version=? AND version<>?").bind(current?.version || "", next.version);
-  const commit = env.PUBLIC_DB.prepare("INSERT INTO publication(id,version,json) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET version=excluded.version,json=excluded.json WHERE publication.version=?").bind(next.version, JSON.stringify(next), current?.version || "");
-  const [, r] = await env.PUBLIC_DB.batch([save, commit, ...coverStatements(env.PUBLIC_DB, next.version, pending)]);
-  if (!r.meta.changes) fail("\u5DF2\u6709\u65B0\u7248\u672C\uFF0C\u8BF7\u91CD\u65B0\u9884\u89C8\u3002", 409);
+  await storeRelease(env.PUBLIC_DB,current?.version || "",next,plan);
   const build = next.version !== current?.version && env.GITHUB_DISPATCH_TOKEN
     ? await requestBuild(env.GITHUB_DISPATCH_TOKEN) : null;
   return {version:next.version, count:copies.length, ...(build ? {build} : {})};

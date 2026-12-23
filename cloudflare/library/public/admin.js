@@ -611,13 +611,16 @@ async function publish(previous=false) {
   main.append(root);
   root.innerHTML='<p>正在准备公开预览…</p>';
   try {
-    const {version,books,baseVersion,diff,changes,conflicts,bytes}=await api(previous?'/api/previous':'/api/preview');
+    const {version,books,baseVersion,diff,changes,conflicts,bytes,coverPlan}=await api(previous?'/api/previous':'/api/preview');
     if (!root.isConnected) return;
     const action=previous?'恢复上一版公开书架':'确认发布';
     const source=new Map(state.books.map(b=>[b.slug,b]));
     const catalog=new Map(books.map(b=>[b.slug,b]));
     const notes=noteTotals(books.flatMap(b=>b.notes||[]));
     const distinct=new Set(books.map(b=>b.workSlug||b.slug)).size;
+    const coverInfo=coverPlan?.count
+      ? '本次需写入 '+coverPlan.count+' 张新封面，合计 '+(coverPlan.bytes/1000000).toFixed(2)+' MB，分 '+coverPlan.batches+' 批处理。所有封面就绪后才会切换书架版本。'
+      : '';
     const summary=`共 ${distinct} 种书、${books.length} 个藏本，${books.filter(b=>b.coverUrl).length} 本有封面，${books.filter(b=>b.review).length} 本有评价，${books.filter(b=>b.location).length} 本含藏本位置。${notes}`;
     root.dataset.base=baseVersion;
     root.dataset.version=version;
@@ -634,6 +637,7 @@ async function publish(previous=false) {
           ${previous?'请返回当前预览调整范围':source.has(slug)?`<button class="link" data-withdraw="${i}">下次撤下</button>`:'请刷新后核对'}</div>`).join('')}
           <small>如需保留馆内设置，请在提交时单独确认。</small></div>`:''}
       <p>${summary}</p><small class="${bytes>=1440000?'warning':''}">书目与笔记已用 ${(bytes/1000000).toFixed(2)} / 1.80 MB，封面另存。</small>
+      ${coverInfo?`<small> ${esc(coverInfo)}</small>`:''}
       <h3>新增 ${diff.added} 本　修改 ${diff.changed} 本　撤下 ${diff.removed} 本</h3>
       ${changes.map(c=>previewRow(catalog.get(c.slug)||c.old,c,previous||c.kind==='removed'?null:source.get(c.slug))).join('')||
         `<p class="muted">${version===baseVersion?'本次内容与上次提交一致，无需重复提交。':'仅排列顺序或书架版本变化。'}</p>`}
@@ -656,7 +660,7 @@ async function publish(previous=false) {
     updateStatus();
     $('#confirm',root).onclick=()=>{
       formDialog(action,`<p>微信读书评价、原创短评、藏本位置和关联笔记会随书公开。任何人都能看到预览中的划线、章节想法、阅读进度、时长和上次阅读时间。</p>
-        <p>${summary}</p><p>本次撤下 ${diff.removed} 本。${previous?'确认后会重新公开上一版内容，馆内记录不变。':''}</p>
+        <p>${summary}</p>${coverInfo?`<p>${esc(coverInfo)}</p>`:''}<p>本次撤下 ${diff.removed} 本。${previous?'确认后会重新公开上一版内容，馆内记录不变。':''}</p>
         ${conflicts.length?`<label class="check warning"><input type="checkbox" required>保留馆内设置，确认公开微信私密图书《${conflicts.map(slug=>esc(catalog.get(slug).title)).join('》《')}》及预览中的关联内容</label>`:''}
         <label class="check"><input type="checkbox" required>已核对本次公开内容</label>`,previous?'确认恢复':'提交发布',async()=>{
         const result=await api(previous?'/api/rollback':'/api/releases',{version,baseVersion,confirmPrivate:conflicts});
