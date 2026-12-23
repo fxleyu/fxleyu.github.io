@@ -15,6 +15,8 @@
 - 在「我的藏书 → 手动录入」用书名或 ISBN 查找。自动查找优先查询微信读书和豆瓣，也可以只查其中一家或只在馆内匹配。豆瓣链接指向具体版本，微信读书的百分制评分与豆瓣评分分开显示。拍照录入后的联网补全也使用这两个来源。查书的 OpenAI 辅助默认关闭，拍照识别本身仍需 OpenAI。参见微信读书 Skill 的[搜索](https://github.com/Tencent/WeChatReading/blob/main/skills/search.md)和[图书详情](https://github.com/Tencent/WeChatReading/blob/main/skills/book.md)。
 - 在[微信读书管理页](https://fxleyu-library-admin.fxleyu.workers.dev/#weread)点「读取书架」，按书名、作者、分类、载体或导入状态筛选，勾选后点「导入或更新」。切换筛选会保留勾选。全选跳过私密阅读的书，仍可逐本勾选。只导入选中的电子书或有声书，默认不公开，与同 ISBN 的纸书分开保留。参见[书架](https://github.com/Tencent/WeChatReading/blob/main/skills/shelf.md)。
 - 勾选导入时每批最多 5 本，自动补充缺失的书目信息和豆瓣评分。重新勾选已导入的书也会尝试补全，保留已有资料和笔记。查询豆瓣时只发送 ISBN 或已有的条目标识。非私密电子书缺少 ISBN 时，才会尝试发送书名查询。无法确认版本的字段留空。
+- 已导入的书缺分时，点「补齐豆瓣评分」。每批核对最多 3 本有 ISBN 或豆瓣链接的书，只补缺失的评分、条目链接和核对日期，保留进度和公开范围。查询超时、网络故障或豆瓣服务端错误会重试一次。遇到访问限制时，后续批次暂停查询豆瓣。
+- 「豆瓣查询记录」显示最近 50 条导入补分和重查结果，包括查询阶段、耗时、请求次数、可用的 HTTP 状态和未补齐的原因。私库只通过馆内图书 ID 关联书目，删除藏书时同步清除其记录。日志不存书名、ISBN、请求内容或密钥，也不随备份或公开书架导出。旧版本未保存的记录无法追溯。
 - 「更新进度」和「更新全部进度」只同步阅读状态、进度以及阅读或收听时长，不补充书目。进入微信读书页时自动同步本月统计，切换到本周、今年或全部时间时刷新对应周期。每个周期只保留最近一次成功的结果。参见[阅读统计](https://github.com/Tencent/WeChatReading/blob/main/skills/readdata.md)。
 - 点「读取笔记本」后勾选图书，选择 Markdown 或 JSON，再点「导出所选」。也可点「查看笔记 → 导出本书」。单本搜索只筛选显示内容，导出时保留全书笔记。划线、想法和点评按阅读顺序排列，含可用的章节、引用、日期和原文链接。书签只统计数量。参见微信读书 Skill 的[个人笔记接口](https://github.com/Tencent/WeChatReading/blob/main/skills/notes.md)。
 - 每次导出仅下载一个文件。若某本读取失败，本次不会下载。保持窗口打开并重试，可复用已读取的笔记。关闭窗口会停止读取并清除临时记录。文件仅供个人保管，不写入馆内，也不能用来恢复藏书。
@@ -56,7 +58,7 @@ library_wrangler d1 migrations apply PUBLIC_DB --remote --config wrangler.admin.
 
 [私库](migrations/private/) 保存藏书、笔记、登录会话和调用计量。[发布库](migrations/public/) 保存当前和上一版书目及封面。新库需在管理页录入或通过「备份」恢复馆主自有数据，再确认首次发布。仓库中的 `_data/library.json` 是公开样本，无法恢复私库。
 
-已有环境升级微信读书功能时，只需部署管理端代码和静态资源。首次成功同步统计会自动在私库创建 [weread_stats 表](migrations/private/0002_weread_stats.sql)，不改变发布库。管理端需开启 `WEREAD_ENABLED` 并已配置对应 Secret。
+已有环境升级微信读书功能时，只需部署管理端代码和静态资源。首次成功同步统计会自动在私库创建 [weread_stats 表](migrations/private/0002_weread_stats.sql)，首次记录豆瓣查询结果会创建 [rating_checks 表](migrations/private/0003_rating_checks.sql)，不改变发布库。管理端同步微信读书需开启 `WEREAD_ENABLED` 并已配置对应 Secret。单独补齐豆瓣评分无需调用微信读书。
 
 ## 3. 检查和部署 Worker
 

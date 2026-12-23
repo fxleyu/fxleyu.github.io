@@ -169,7 +169,10 @@ dialog .error {margin:0 24px 18px}
 .choice input {margin-top:4px}
 .choice .prose {margin-top:8px}
 .reading-info,.shelf-row .imported {color:var(--blue)}
-.weread-stats,.weread-shelf,.weread-notes {max-width:920px}
+.weread-stats,.weread-shelf,.weread-notes,.rating-history {max-width:920px}
+.rating-history p {margin:0;padding:10px 0;border-top:1px solid var(--line);font-size:15px}
+.rating-history summary {padding:8px 0}
+.rating-history small {font-variant-numeric:tabular-nums}
 .weread-stats .split {flex-wrap:wrap}
 .weread-stats dl {grid-template-columns:repeat(5,minmax(0,1fr));gap:20px 12px;margin:24px 0}
 .weread-stats dt {font-size:14px}

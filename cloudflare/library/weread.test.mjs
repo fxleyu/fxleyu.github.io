@@ -14,6 +14,10 @@ const today=()=>new Date(Date.now()+8*3600000).toISOString().slice(0,10);
 function doubanResponse(req, catalog) {
   const url=new URL(req.url);
   catalog.requests.push(url.pathname+url.search);
+  if (catalog.intercept) {
+    const response=catalog.intercept(url);
+    if (response) return response;
+  }
   if (catalog.status!==200) return new Response(null,{status:catalog.status});
   if (url.pathname==='/j/subject_suggest') {
     const choices=catalog.entries.map(({id,title})=>({id,title,pic:cover}));
@@ -26,11 +30,14 @@ function doubanResponse(req, catalog) {
   }
   const hit=catalog.entries.find(v=>req.url===subject(v.id));
   if (!hit) return new Response(null,{status:404});
+  const rating=hit.structured
+    ? '<script type="application/ld+json">'+JSON.stringify(hit.structured)+'</script>'
+    : '<strong property="v:average">'+hit.score+'</strong>';
   return new Response(
     '<meta property="og:url" content="'+req.url+'"><meta property="og:title" content="'+hit.title+'">'+
     '<meta property="og:image" content="'+cover+'"><div id="info">作者: '+hit.author+
     '<br>出版社: '+hit.publisher+'<br>出版年: '+hit.date+'<br>ISBN: '+hit.isbn+'</div>'+
-    '<strong property="v:average">'+hit.score+'</strong>'+
+    rating+
     '<h2>内容简介</h2><div class="intro"><p>来自豆瓣的简介。</p></div>',
     {headers:{'Content-Type':'text/html'}});
 }
@@ -110,6 +117,17 @@ function selected(t,info={isbn}) {
   return fixture;
 }
 
+function checkLog(log,bookId,code) {
+  assert.deepEqual(Object.keys(log).sort(),['attempts','bookId','checkedAt','code','elapsedMs','stage','status']);
+  assert.equal(log.bookId,bookId);
+  assert.equal(log.code,code);
+  assert.match(log.stage,/^(isbn|detail|suggest|match|library)$/);
+  assert.ok(log.status===null || Number.isInteger(log.status));
+  assert.equal(new Date(log.checkedAt).toISOString(),log.checkedAt);
+  assert.ok(Number.isFinite(log.elapsedMs) && log.elapsedMs>=0);
+  assert.ok(Number.isInteger(log.attempts) && log.attempts>=0);
+}
+
 test('only selected items from the live shelf are imported, including separate audio editions',async t=>{
   const {api,calls}=setup(t);
   const list=await api('weread/shelf',{});
@@ -144,9 +162,11 @@ test('selected WeRead ISBN resolves through the official Douban redirect without
   assert.equal(result.rated,1);
   assert.deepEqual(catalog.requests,['/isbn/'+isbn+'/','/subject/123/']);
   assert.deepEqual(calls.filter(c=>c.bookId).map(c=>c.bookId),['a','a']);
-  const {books}=await api('state');
+  const {books,ratingChecks}=await api('state');
   assert.equal(books.length,1);
   const [book]=books;
+  assert.equal(ratingChecks.length,1);
+  checkLog(ratingChecks[0],book.id,'rated');
   assert.equal(book.isbn,isbn);
   assert.equal(book.doubanUrl,subject('123'));
   assert.equal(book.doubanRating,8.6);
@@ -171,7 +191,8 @@ test('ISBN lookup falls back to validated suggestions and leaves missing scores 
   assert.deepEqual(catalog.requests,['/isbn/'+isbn+'/','/j/subject_suggest?q='+isbn,'/subject/123/']);
   assert.equal(result.enriched,1);
   assert.equal(result.rated,0);
-  const [book]=(await api('state')).books;
+  const {books:[book],ratingChecks}=await api('state');
+  checkLog(ratingChecks[0],book.id,'unrated');
   assert.equal(book.doubanUrl,subject('123'));
   assert.equal(book.doubanRating,null);
   assert.equal(book.ratingUpdatedAt,'');
@@ -185,7 +206,8 @@ test('reselection fills gaps on existing books, but progress-only sync skips the
   const result=await api('weread/import',{ids:['a']});
   assert.equal(result.added,1);
   assert.equal(result.rated,0);
-  const [first]=(await api('state')).books;
+  const {books:[first],ratingChecks}=await api('state');
+  assert.equal(ratingChecks.length,1);
   assert.equal(first.readingStats.progress,1);
   assert.equal(first.doubanUrl,'');
   const owner={description:'自写简介',descriptionSource:'manual',category:'自选分类',location:'PRIVATE',
@@ -198,7 +220,8 @@ test('reselection fills gaps on existing books, but progress-only sync skips the
   const progress=await api('weread/import',{ids:['a'],updateOnly:true});
   assert.equal(progress.updated,1);
   assert.deepEqual(catalog.requests,[]);
-  const [synced]=(await api('state')).books;
+  const {books:[synced],ratingChecks:afterSync}=await api('state');
+  assert.deepEqual(afterSync,ratingChecks);
   assert.equal(synced.doubanUrl,'');
   assert.equal(synced.readingStats.progress,41);
   replies['/book/getprogress'].book.progress=82;
@@ -360,6 +383,218 @@ for(const [name,change] of [
     assert.equal(book.readingStats.progress,1);
   });
 }
+
+test('rating retry uses stored ISBN and only fills the three rating fields without refreshing WeRead',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:Date.now()});
+  const {api,catalog,calls}=selected(t);
+  await api('weread/import',{ids:['a'],enrich:false});
+  const {books:[first],ratingChecks}=await api('state');
+  assert.deepEqual(ratingChecks,[]);
+  await api('books/'+first.id,{...first,title:'自订书名',status:'paused',location:'PRIVATE',public:true},200,'PUT');
+  const [before]=(await api('state')).books;
+  t.mock.timers.tick(1000);
+  calls.length=0;
+  catalog.intercept=url=>url.pathname==='/isbn/'+isbn+'/' ?
+    new Response(null,{status:301,headers:{Location:'/subject/123/'}}) : null;
+  const result=await api('weread/ratings',{ids:['a']});
+  assert.equal(result.rated,1);
+  assert.equal(result.skipped,0);
+  assert.equal(result.limited,false);
+  assert.equal(typeof result.notice,'string');
+  assert.deepEqual(catalog.requests,['/isbn/'+isbn+'/','/subject/123/']);
+  const {books:[after],ratingChecks:[log]}=await api('state');
+  checkLog(log,before.id,'rated');
+  assert.deepEqual(after,{...before,doubanUrl:subject('123'),doubanRating:8.6,
+    ratingUpdatedAt:today(),updatedAt:new Date().toISOString()});
+  catalog.requests.length=0;
+  const again=await api('weread/ratings',{ids:['a','removed']});
+  assert.equal(again.rated,0);
+  assert.equal(again.skipped,2);
+  assert.deepEqual((await api('state')).books,[after]);
+  assert.deepEqual(catalog.requests,[]);
+  assert.deepEqual(calls,[]);
+  for (const path of ['preview','export']) {
+    const data=await api(path);
+    assert.equal(data.books[0].doubanRating,8.6);
+    assert.doesNotMatch(JSON.stringify(data),/ratingChecks|checkedAt|elapsedMs|attempts/);
+  }
+});
+
+test('a pinned subject can supply a verified ten-point Book rating without changing a missing ISBN',async t=>{
+  const {api,calls,catalog}=selected(t,{});
+  await api('weread/import',{ids:['a'],enrich:false});
+  const [book]=(await api('state')).books;
+  await api('books/'+book.id,{...book,doubanUrl:subject('123')},200,'PUT');
+  calls.length=0;
+  const structured={'@type':'Book',url:subject('123'),isbn,name:title,
+    aggregateRating:{'@type':'AggregateRating',ratingValue:'8.7',bestRating:10}};
+  catalog.entries[0].structured={...structured,url:subject('456'),isbn:otherIsbn};
+  assert.equal((await api('weread/ratings',{ids:['a']})).rated,0);
+  assert.equal((await api('state')).books[0].doubanRating,null);
+  catalog.entries[0].structured=structured;
+  assert.equal((await api('weread/ratings',{ids:['a']})).rated,1);
+  const [filled]=(await api('state')).books;
+  assert.equal(filled.doubanRating,8.7);
+  assert.equal(filled.isbn,'');
+  assert.equal(filled.publisher,'');
+  assert.deepEqual(catalog.requests,['/subject/123/','/subject/123/']);
+  assert.deepEqual(calls,[]);
+});
+
+test('a missing pinned edition cannot silently switch to an alternate ISBN match',async t=>{
+  const {api,catalog}=selected(t);
+  await api('weread/import',{ids:['a'],enrich:false});
+  const [book]=(await api('state')).books;
+  await api('books/'+book.id,{...book,doubanUrl:subject('404')},200,'PUT');
+  const result=await api('weread/ratings',{ids:['a']});
+  assert.equal(result.rated,0);
+  assert.equal(result.limited,false);
+  assert.deepEqual(catalog.requests,['/subject/404/']);
+  const {books:[after],ratingChecks:[log]}=await api('state');
+  assert.equal(after.doubanUrl,subject('404'));
+  assert.equal(after.doubanRating,null);
+  checkLog(log,book.id,'not_found');
+  assert.equal(log.stage,'detail');
+  assert.equal(log.status,404);
+});
+
+test('ISBN timeout is retried once during import, with a bounded failure and a later recovery',async t=>{
+  const {api,catalog,env,DB}=selected(t);
+  let attempts=0;
+  catalog.intercept=url=>{
+    if (url.pathname.startsWith('/isbn/') && ++attempts<=3) throw new DOMException('PRIVATE','TimeoutError');
+  };
+  const initial=await api('weread/import',{ids:['a']});
+  assert.equal(initial.added,1);
+  assert.equal(initial.rated,0);
+  assert.match(initial.notice,/豆瓣查询记录/);
+  const {books:[book],ratingChecks:[check]}=await api('state');
+  checkLog(check,book.id,'timeout');
+  assert.equal(check.stage,'isbn');
+  assert.equal(check.attempts,2);
+  assert.equal(check.status,null);
+  assert.equal(attempts,2);
+  env.WEREAD_ENABLED='false';
+  assert.equal((await api('weread/ratings',{ids:['a']})).rated,1);
+  const {ratingChecks:[latest,previous]}=await api('state');
+  checkLog(latest,book.id,'rated');
+  assert.equal(latest.attempts,3);
+  assert.deepEqual(previous,check);
+  assert.equal(attempts,4);
+  DB.raw.exec('PRAGMA foreign_keys = ON');
+  await api('books/'+book.id,undefined,200,'DELETE');
+  assert.deepEqual((await api('state')).ratingChecks,[]);
+});
+
+test('an edit during a missing-rating check wins and is reported as a conflict',async t=>{
+  const {api,catalog,DB}=selected(t);
+  await api('weread/import',{ids:['a'],enrich:false});
+  const [book]=(await api('state')).books;
+  const edited={...book,location:'New shelf'};
+  catalog.intercept=url=>{
+    if (url.pathname.startsWith('/subject/')) DB.raw.prepare('UPDATE books SET payload=? WHERE id=?')
+      .run(JSON.stringify(edited),book.id);
+  };
+  const result=await api('weread/ratings',{ids:['a']});
+  assert.equal(result.rated,0);
+  const state=await api('state');
+  assert.deepEqual(state.books,[edited]);
+  checkLog(state.ratingChecks[0],book.id,'conflict');
+});
+
+test('one broken subject does not prevent the other selected books from receiving ratings',async t=>{
+  const {api,catalog,calls,replies}=selected(t);
+  replies['/shelf/sync'].books=[{bookId:'a',title,author},{bookId:'b',title:'第二本',isbn:otherIsbn},
+    {bookId:'c',title:'第三本',isbn:'9787229166922'}];
+  catalog.entries.push({...entry,id:'456',title:'第二本',isbn:otherIsbn,score:'9.1'},
+    {...entry,id:'789',title:'第三本',isbn:'9787229166922',score:'7.2'});
+  const ids=['a','b','c'];
+  await api('weread/import',{ids,enrich:false});
+  calls.length=0;
+  catalog.intercept=url=>url.pathname==='/subject/123/' ? new Response('PRIVATE',{status:500}) : null;
+  const result=await api('weread/ratings',{ids});
+  assert.equal(result.rated,2);
+  assert.equal(result.skipped,1);
+  assert.equal(result.limited,false);
+  const {books,ratingChecks}=await api('state');
+  const scores=Object.fromEntries(books.map(b=>[b.externalId,b.doubanRating]));
+  assert.deepEqual(scores,{a:null,b:9.1,c:7.2});
+  const id=books.find(b=>b.externalId==='a').id;
+  const log=ratingChecks.find(row=>row.bookId===id);
+  checkLog(log,id,'http');
+  assert.equal(log.stage,'detail');
+  assert.equal(log.status,500);
+  assert.doesNotMatch(JSON.stringify([result,ratingChecks]),/PRIVATE|第二本|第三本|书架整理手册/);
+  assert.deepEqual(calls,[]);
+});
+
+for (const status of [403,429]) {
+  test('a Douban '+status+' pauses retries and records only safe diagnostics',async t=>{
+    const {api,catalog,calls}=selected(t);
+    await api('weread/import',{ids:['a'],enrich:false});
+    const [book]=(await api('state')).books;
+    calls.length=0;
+    catalog.status=status;
+    const result=await api('weread/ratings',{ids:['a']});
+    assert.equal(result.rated,0);
+    assert.equal(result.skipped,1);
+    assert.equal(result.limited,true);
+    const {books,ratingChecks}=await api('state');
+    assert.deepEqual(books,[book]);
+    checkLog(ratingChecks[0],book.id,'limited');
+    assert.equal(ratingChecks[0].status,status);
+    assert.equal(ratingChecks[0].stage,'isbn');
+    assert.deepEqual(catalog.requests,['/isbn/'+isbn+'/']);
+    assert.deepEqual(calls,[]);
+  });
+}
+
+test('rating retry never sends private titles to Douban or exposes connection errors',async t=>{
+  const {api,catalog,calls,env,replies}=selected(t);
+  replies['/shelf/sync'].books[1]={bookId:'b',secret:1,title:'PRIVATE',publisher,author};
+  await api('weread/import',{ids:['a','b'],enrich:false});
+  calls.length=0;
+  catalog.intercept=()=>{throw Error('PRIVATE '+env.WEREAD_API_KEY)};
+  const result=await api('weread/ratings',{ids:['a','b']});
+  assert.equal(result.rated,0);
+  assert.equal(result.limited,false);
+  const {books,ratingChecks}=await api('state');
+  const id=books.find(b=>b.externalId==='a').id;
+  checkLog(ratingChecks.find(row=>row.bookId===id),id,'network');
+  assert.doesNotMatch(JSON.stringify([result,ratingChecks]),/PRIVATE|书架整理手册|9780306406157/);
+  assert.deepEqual(calls,[]);
+});
+
+test('rating retry accepts up to three authenticated shelf identifiers, never a client-supplied edition',async t=>{
+  const {api,catalog,calls}=selected(t);
+  for(const ids of [[],[''],['../a'],['a',{}],['a','b','c','d']]) await api('weread/ratings',{ids},400);
+  await api('weread/ratings',{ids:['a']},401,'POST',false);
+  await api('books',{books:[{title:'Paper',isbn}]});
+  const [paper]=(await api('state')).books;
+  const result=await api('weread/ratings',{ids:[paper.id],books:[{externalId:paper.id,isbn}]});
+  assert.equal(result.rated,0);
+  assert.deepEqual((await api('state')).books,[paper]);
+  assert.deepEqual(catalog.requests,[]);
+  assert.deepEqual(calls,[]);
+});
+
+test('state returns the most recent 50 rating checks without requiring a separate migration',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:Date.now()});
+  const {api,catalog,replies}=selected(t);
+  const ids=Array.from({length:51},(_,i)=>'entry-'+i);
+  replies['/shelf/sync'].books=ids.map(bookId=>({bookId,title,author,isbn}));
+  catalog.entries=[];
+  for (let i=0;i<ids.length;i+=3) {
+    t.mock.timers.tick(100);
+    await api('weread/import',{ids:ids.slice(i,i+3)});
+  }
+  const {books,ratingChecks}=await api('state');
+  assert.equal(books.length,51);
+  assert.equal(ratingChecks.length,50);
+  assert.equal(new Set(ratingChecks.map(row=>row.bookId)).size,50);
+  assert.equal(ratingChecks[0].checkedAt,new Date().toISOString());
+  assert.ok(ratingChecks.every((row,i)=>!i||row.checkedAt<=ratingChecks[i-1].checkedAt));
+});
 
 test('progress updates preserve edits and links, while private statistics stay out of releases and backups',async t=>{
   const {api,replies,DB}=setup(t);

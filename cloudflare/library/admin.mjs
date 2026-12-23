@@ -936,6 +936,9 @@ function contentIntro(page) {
   return first2;
 }
 __name(contentIntro, "contentIntro");
+function parseRating(value) {
+  return /^(?:[0-9](?:\.\d)?|10(?:\.0)?)$/.test(value) ? Number(value) : null;
+}
 function structuredBook(html, url, title, isbn) {
   const result = {};
   for (const [, literal] of html.matchAll(/<script\b[^>]*\btype\s*=\s*["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script\s*>/gi)) {
@@ -953,6 +956,11 @@ function structuredBook(html, url, title, isbn) {
       const identified = Boolean(book2.url || isbn && code === isbn);
       if (!identified && book2.name !== title) continue;
       if (identified) result.description ||= introText(book2.description);
+      const rating = book2.aggregateRating;
+      if (identified && rating?.["@type"] === "AggregateRating" && String(rating.bestRating) === "10" &&
+          ["string","number"].includes(typeof rating.ratingValue)) {
+        result.rating ??= parseRating(String(rating.ratingValue).trim());
+      }
       for (const raw of Array.isArray(book2.image) ? book2.image : [book2.image]) {
         result.coverUrl ||= cover(typeof raw === "string" ? raw : raw?.url);
       }
@@ -995,11 +1003,11 @@ function parseSubject(html, url) {
   if (codes.size > 1) return null;
   const average = page.match(/<(strong|span)\b[^>]*\bproperty\s*=\s*["']v:average["'][^>]*>([\s\S]*?)<\/\1>/i);
   const score = plain(average?.[2]);
-  const doubanRating = /^(?:[0-9](?:\.\d)?|10(?:\.0)?)$/.test(score) ? Number(score) : null;
   const mainPic = page.match(/<div\b[^>]*\bid\s*=\s*["']mainpic["'][^>]*>([\s\S]*?)<\/div\s*>/i)?.[1];
   const image2 = mainPic?.match(/<img\b[^>]*>/i)?.[0] || "";
   const isbn = [...codes][0] || "";
   const structured = structuredBook(source2, url, title, isbn);
+  const doubanRating = score ? parseRating(score) : structured.rating ?? null;
   const description = contentIntro(page) || structured.description || "";
   return {
     title,
@@ -1016,39 +1024,47 @@ function parseSubject(html, url) {
   };
 }
 __name(parseSubject, "parseSubject");
-async function subject(url, onBlocked) {
-  const blocked = __name(() => {
-    onBlocked?.();
-    return null;
-  }, "blocked");
+// Pass only fixed result codes and HTTP status through to private diagnostics.
+function catalogError(status, code = [401,403,429].includes(status) ? "limited" :
+    status >= 400 ? "http" : "invalid") {
+  return Object.assign(new Error("Invalid catalog response"), {catalogCode:code, httpStatus:status});
+}
+async function readSubject(url, timeout = 8000) {
   if (!validURL(url)) return null;
   let reader;
   try {
     const response = await fetch(url, {
       redirect: "manual",
-      signal: AbortSignal.timeout(8e3),
+      signal: AbortSignal.timeout(timeout),
       headers: { Accept: "text/html", "User-Agent": "fxleyu-personal-library/1.0 (+https://fxleyu.github.io/library/)" }
     });
     if (response.status !== 200 || response.redirected || response.url && response.url !== url || !/^text\/html(?:;|$)/i.test(response.headers.get("content-type") || "") || Number(response.headers.get("content-length")) > maxBytes || !response.body) {
       await response.body?.cancel();
-      return [404, 410].includes(response.status) ? null : blocked();
+      if ([404, 410].includes(response.status)) throw catalogError(response.status, "not_found");
+      throw catalogError(response.status);
     }
     reader = response.body.getReader();
     const decoder = new TextDecoder("utf-8", { fatal: true });
     let size = 0, html = "";
     while (true) {
       const { value, done } = await reader.read();
-      if (done) return parseSubject(html + decoder.decode(), url) || blocked();
+      if (done) {
+        const book = parseSubject(html + decoder.decode(), url);
+        if (!book) throw catalogError(200);
+        return book;
+      }
       size += value.byteLength;
-      if (size > maxBytes) return blocked();
+      if (size > maxBytes) throw catalogError(200);
       html += decoder.decode(value, { stream: true });
     }
-  } catch {
-    return blocked();
   } finally {
     await reader?.cancel().catch(() => {
     });
   }
+}
+async function subject(url, onBlocked) {
+  try { return await readSubject(url); }
+  catch (error) { if (error.catalogCode !== "not_found") onBlocked?.(); return null; }
 }
 __name(subject, "subject");
 
@@ -1171,33 +1187,37 @@ __name(matchBook, "matchBook");
 
 // src/sources.js
 var agent = "fxleyu-personal-library/1.0 (+https://fxleyu.github.io/library/)";
-async function byISBN(isbn) {
+async function byISBN(isbn, timeout = 10000) {
   const r = await fetch("https://book.douban.com/isbn/" + isbn + "/", {
     redirect: "manual",
-    signal: AbortSignal.timeout(4200),
+    signal: AbortSignal.timeout(timeout),
     headers: { "User-Agent": agent }
   });
   await r.body?.cancel();
   if ([404, 410].includes(r.status)) return [];
-  const url = doubanSubject(r.headers.get("location"));
-  if (![301, 302, 303, 307, 308].includes(r.status) || !url) throw Error("source unavailable");
+  const location = r.headers.get("location") || "";
+  const url = doubanSubject(location.startsWith("/subject/") ? "https://book.douban.com" + location : location);
+  if (![301, 302, 303, 307, 308].includes(r.status) || !url) throw catalogError(r.status);
   return [{ doubanUrl: url }];
 }
 __name(byISBN, "byISBN");
-async function suggestions(q) {
+async function suggestions(q, timeout = 4800) {
   const url = new URL("https://book.douban.com/j/subject_suggest");
   url.searchParams.set("q", q.isbn || q.title);
   const res = await fetch(url, {
     redirect: "manual",
-    signal: AbortSignal.timeout(4800),
+    signal: AbortSignal.timeout(timeout),
     headers: { Accept: "application/json", "User-Agent": agent }
   });
   if (!res.ok || Number(res.headers.get("content-length")) > 12e4) {
     await res.body?.cancel();
-    throw Error("source unavailable");
+    throw catalogError(res.status);
   }
-  const data = await res.json();
-  if (!Array.isArray(data)) throw Error("invalid response");
+  const data = await res.json().catch(error => {
+    if (error instanceof SyntaxError) throw catalogError(res.status);
+    throw error;
+  });
+  if (!Array.isArray(data)) throw catalogError(res.status);
   const seen = new Set(), choices = [];
   for (const item of data.slice(0, 10)) {
     const title = typeof item?.title === "string" ? item.title.trim() : "";
@@ -1955,64 +1975,158 @@ function matchesShelfEdition(item, entry) {
   return Boolean(publishers || (year && other));
 }
 
-// Only the selected edition's identifier or public title goes to Douban. Bound
-// extra requests per import batch and stop on throttling or an unreadable page.
+// Limit extra work per batch. A transient failure affects only the matching
+// request. An explicit refusal or rate limit stops further network requests.
 function shelfCatalog(notices) {
-  const memo = new Map();
-  let remaining = 20, stopped = false;
-  function unavailable() {
-    stopped = true;
-    notices.add("豆瓣暂不可用，已保留微信读书资料，可稍后重新勾选补全。");
-  }
-  function request(key, load) {
-    if (memo.has(key)) return memo.get(key);
-    if (stopped) return null;
-    if (!remaining) {
-      notices.add("部分书目尚未核对，可分批重新勾选补全。");
-      return null;
-    }
-    remaining--;
-    const promise = load().catch(() => { unavailable(); return null; });
-    memo.set(key, promise);
-    return promise;
-  }
-  const detail = url => request(url, () => subject(url, unavailable));
-  return async (item, row) => {
-    if (item.doubanUrl) {
-      const entry = await detail(item.doubanUrl);
-      return entry && (!item.isbn || entry.isbn === item.isbn) ? entry : null;
-    }
-    if (item.isbn) {
-      const isbn = item.isbn;
-      let choices = await request("isbn:" + isbn, () => byISBN(isbn));
-      if (choices && !choices.length) choices = await request("suggest:" + isbn, () => suggestions({isbn}));
-      for (const hit of (choices || []).slice(0, 2)) {
-        const entry = await detail(hit.doubanUrl);
-        if (entry?.isbn === isbn) return entry;
+  const memo = new Map(), checks = new Map();
+  let remaining = 20, limited = false;
+  async function fetchEntry(load) {
+    for (let n = 1; ; n++) {
+      if (limited || !remaining) return {code:limited ? "limited" : "budget", attempts:n-1};
+      remaining--;
+      try {
+        return {value:await load(), attempts:n};
+      } catch (error) {
+        const status = error.httpStatus;
+        const code = error.catalogCode || (["TimeoutError","AbortError"].includes(error.name) ? "timeout" : "network");
+        if (code === "limited") limited = true;
+        if (n === 1 && (code === "timeout" || code === "network" || status >= 500)) continue;
+        return {code, status, attempts:n};
       }
-      return null;
     }
-    if (row.secret || row.medium !== "ebook" || !item.author ||
+  }
+  async function lookup(item, row) {
+    const start = Date.now();
+    const check = {bookId:item.id, stage:"match", code:"not_found", status:null, attempts:0};
+    function finish(code, entry = null) {
+      if (item.doubanRating == null) {
+        check.code = code;
+        check.checkedAt = new Date().toISOString();
+        check.elapsedMs = Date.now() - start;
+        checks.set(item.id, check);
+      }
+      return entry;
+    }
+    function verified(entry) {
+      check.stage = "detail";
+      check.status = 200;
+      return finish(entry.doubanRating == null ? "unrated" : "rated", entry);
+    }
+    async function request(stage, key, load) {
+      check.stage = stage;
+      const cached = memo.has(key);
+      if (!cached) memo.set(key, fetchEntry(load));
+      const result = await memo.get(key);
+      if (!cached) check.attempts += result.attempts;
+      check.status = result.status ?? null;
+      if (result.code) {
+        check.code = result.code;
+        return null;
+      }
+      return result.value;
+    }
+    const detail = url => request("detail", url, () => readSubject(url, 12000));
+    if (item.doubanUrl || item.isbn) {
+      let choices = [{doubanUrl:item.doubanUrl}];
+      if (!item.doubanUrl) {
+        const isbn = item.isbn;
+        choices = await request("isbn", "isbn:" + isbn, () => byISBN(isbn));
+        if (choices && !choices.length) choices = await request("suggest", "suggest:" + isbn, () => suggestions({isbn}, 10000));
+      }
+      if (!choices) return finish(check.code);
+      for (const hit of choices.slice(0, 2)) {
+        const entry = await detail(hit.doubanUrl);
+        if (!entry) {
+          if (check.code !== "not_found") return finish(check.code);
+          continue;
+        }
+        if (!item.isbn || entry.isbn === item.isbn) return verified(entry);
+        check.code = "mismatch";
+        check.status = 200;
+      }
+      return finish(check.code);
+    }
+    if (!row || row.secret || row.medium !== "ebook" || !item.author ||
         !(item.publisher || shelfYear(item.publishedDate)) || row.title.length > 256 ||
-        /[\x00-\x1f]|:\/\//.test(row.title)) return null;
-    const choices = await request("title:" + row.title, () => suggestions({title:row.title}));
-    const titles = (choices || []).filter(hit => {
+        /[\x00-\x1f]|:\/\//.test(row.title)) return finish("insufficient");
+    const choices = await request("suggest", "title:" + row.title, () => suggestions({title:row.title}, 10000));
+    if (!choices) return finish(check.code);
+    const titles = choices.filter(hit => {
       const match = compareTitles(titleParts(item.title), titleParts(hit.title), false);
       return match && !match.missing && match.rank === 3;
     });
-    // A suggested title isn't proof of an edition. Inspect every plausible
-    // detail page or leave the entry to the owner for manual confirmation.
-    if (!titles.length || titles.length > 3) return null;
+    // Verify every plausible candidate before picking a single edition.
+    if (!titles.length) return finish("not_found");
+    if (titles.length > 3) return finish("ambiguous");
     let matched = null;
     for (const hit of titles) {
       const entry = await detail(hit.doubanUrl);
-      if (!entry) return null;
+      if (!entry) return finish(check.code);
       if (!matchesShelfEdition(item, entry)) continue;
-      if (matched) return null;
+      if (matched) return finish("ambiguous");
       matched = entry;
     }
-    return matched;
-  };
+    return matched ? verified(matched) : finish("mismatch");
+  }
+  async function saveChecks(db, conflicts) {
+    if (!checks.size) return;
+    const rows = [...checks.values()];
+    for (const check of rows) {
+      if (conflicts.has(check.bookId)) check.code = "conflict";
+    }
+    if (limited) notices.add("豆瓣访问受限，请稍后重试。");
+    if (rows.some(c => c.code !== "rated")) notices.add("部分评分未补齐，可查看「豆瓣查询记录」。");
+    // A diagnostics failure must not turn a committed import into an API error.
+    try {
+      await db.batch([
+        db.prepare("CREATE TABLE IF NOT EXISTS rating_checks (book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE, payload TEXT NOT NULL CHECK(json_valid(payload)))"),
+        db.prepare("INSERT INTO rating_checks(book_id,payload) SELECT b.id,j.value FROM json_each(?) j JOIN books b ON b.id=json_extract(j.value,'$.bookId')")
+          .bind(JSON.stringify(rows)),
+        db.prepare("DELETE FROM rating_checks WHERE rowid NOT IN (SELECT rowid FROM rating_checks ORDER BY json_extract(payload,'$.checkedAt') DESC, rowid DESC LIMIT 50)")
+      ]);
+    } catch {
+      notices.add("未能保存本批豆瓣查询记录。");
+    }
+  }
+  return {lookup, saveChecks, get limited() { return limited; }};
+}
+
+async function storedChecks(db) {
+  if (!await db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='rating_checks'").first()) return [];
+  const {results} = await db.prepare("SELECT payload FROM rating_checks ORDER BY json_extract(payload,'$.checkedAt') DESC, rowid DESC LIMIT 50").all();
+  return results.map(row => JSON.parse(row.payload));
+}
+
+async function selectedShelf(db, ids) {
+  const {results} = await db.prepare("SELECT payload FROM books WHERE identity IN (SELECT 'weread:' || value FROM json_each(?)) AND json_extract(payload,'$.source')='weread-shelf'")
+    .bind(JSON.stringify(ids)).all();
+  return new Map(results.map(({payload}) => {
+    const item = JSON.parse(payload);
+    return [item.externalId, {item, payload}];
+  }));
+}
+
+async function fillRatings(db, ids) {
+  if (!Array.isArray(ids) || !ids.length || ids.length > 3 ||
+      ids.some(key => typeof key !== "string" || !shelfId.test(key))) fail("请每批选择 1 至 3 本已导入的书。");
+  const current = await selectedShelf(db, ids);
+  const notices = new Set(), conflicts = new Set(), catalog = shelfCatalog(notices);
+  const candidates = [...current.values()].filter(({item}) => item.doubanRating == null && (item.isbn || item.doubanUrl));
+  const updates = (await Promise.all(candidates.map(async ({item,payload}) => {
+    const entry = await catalog.lookup(item);
+    if (entry?.doubanRating == null) return null;
+    const {doubanUrl, doubanRating, ratingUpdatedAt} = entry;
+    const next = {...item, doubanUrl, doubanRating, ratingUpdatedAt, updatedAt:new Date().toISOString()};
+    return {id:item.id, statement:db.prepare("UPDATE books SET payload=? WHERE id=? AND payload=?")
+      .bind(JSON.stringify(next), item.id, payload)};
+  }))).filter(Boolean);
+  if (updates.length) {
+    const results = await db.batch(updates.map(row => row.statement));
+    results.forEach((result, i) => { if (!result.meta.changes) conflicts.add(updates[i].id); });
+  }
+  await catalog.saveChecks(db, conflicts);
+  const rated = updates.length - conflicts.size;
+  return {rated, skipped:ids.length - rated, notice:[...notices].join(" "), limited:catalog.limited};
 }
 
 function fillShelfFields(item, fields) {
@@ -2063,9 +2177,8 @@ async function syncShelfBook(env, row, old, notices, catalog) {
   const beforeDouban = item;
   if (catalog && (item.doubanRating == null || !item.isbn || !item.author || !item.publisher ||
       !item.publishedDate || !item.coverUrl || !item.description)) {
-    const entry = await catalog(item, row);
+    const entry = await catalog.lookup(item, row);
     if (entry) item = fillShelfFields(item, entry);
-    else if (item.doubanRating == null && !notices.size) notices.add("部分书目未核实豆瓣版本，未填写评分。");
   }
   const rated = beforeDouban.doubanRating == null && item.doubanRating != null;
   // An existing Douban link pins an edition, even if the owner left ISBN blank.
@@ -2097,11 +2210,7 @@ async function importShelf(env, {ids, updateOnly = false, enrich = !updateOnly})
   if (!Array.isArray(ids) || !ids.length || ids.length > 10 || typeof updateOnly !== "boolean" || typeof enrich !== "boolean" ||
       ids.some(key => typeof key !== "string" || !shelfId.test(key))) fail("请每批选择 1 至 10 本微信读书书目。");
   // Resolve only authenticated shelf entries. The client never supplies book metadata or publication flags.
-  const [remote, saved] = await Promise.all([shelf(env), env.DB.prepare("SELECT payload FROM books WHERE json_extract(payload,'$.source')='weread-shelf'").all()]);
-  const current = new Map(saved.results.map(({payload}) => {
-    const item = JSON.parse(payload);
-    return [item.externalId, {item, payload}];
-  }));
+  const [remote, current] = await Promise.all([shelf(env), selectedShelf(env.DB, ids)]);
   const available = new Map(remote.books.filter(b => b.title && b.externalId).map(b => [b.externalId, b]));
   const keys = [...new Set(ids)], notices = new Set(), changes = [];
   const catalog = enrich ? shelfCatalog(notices) : null;
@@ -2120,7 +2229,7 @@ async function importShelf(env, {ids, updateOnly = false, enrich = !updateOnly})
       ? env.DB.prepare("UPDATE books SET payload=? WHERE id=? AND payload=?").bind(payload, item.id, previous.payload)
       : env.DB.prepare("INSERT INTO books(id,slug,identity,payload) VALUES(?,?,?,?) ON CONFLICT DO NOTHING")
           .bind(item.id, item.slug, bookKey(item), payload);
-    return {statement, updating: Boolean(previous), enriched, rated};
+    return {statement, id:item.id, updating: Boolean(previous), enriched, rated};
   };
   for (let i = 0; i < keys.length; i += 3) {
     const batch = await Promise.all(keys.slice(i, i + 3).map(resolve));
@@ -2128,8 +2237,10 @@ async function importShelf(env, {ids, updateOnly = false, enrich = !updateOnly})
   }
   const results = changes.length ? await env.DB.batch(changes.map(c => c.statement)) : [];
   let added = 0, updated = 0, enriched = 0, rated = 0;
+  const conflicts = new Set();
   results.forEach((result, i) => {
     if (!result.meta.changes) {
+      conflicts.add(changes[i].id);
       notices.add("部分记录已发生变化，请刷新后核对。");
       return;
     }
@@ -2138,7 +2249,8 @@ async function importShelf(env, {ids, updateOnly = false, enrich = !updateOnly})
     if (changes[i].updating) updated++;
     else added++;
   });
-  return {added, updated, enriched, rated, skipped: ids.length - added - updated, notice: [...notices].join(" ")};
+  if (catalog) await catalog.saveChecks(env.DB, conflicts);
+  return {added, updated, enriched, rated, skipped: ids.length - added - updated, notice: [...notices].join(" "), limited:Boolean(catalog?.limited)};
 }
 
 async function weread(action, params, env = {}) {
@@ -2284,9 +2396,9 @@ async function handle(req, env) {
         });
       }
       const enabled = Boolean(env.WEREAD_API_KEY) && env.WEREAD_ENABLED === "true";
-      const [current, liveVersion, wereadStats] = await Promise.all([
+      const [current, liveVersion, wereadStats, ratingChecks] = await Promise.all([
         env.PUBLIC_DB.prepare("SELECT version FROM publication WHERE id=1").first(), online(),
-        enabled ? storedStats(env.DB) : {}
+        enabled ? storedStats(env.DB) : {}, storedChecks(env.DB)
       ]);
       return json({
         ...user,
@@ -2296,7 +2408,7 @@ async function handle(req, env) {
         liveVersion,
         version: current?.version || "",
         ai: !!env.VISION && env.VISION_ENABLED === "true",
-        weread: enabled, wereadStats
+        weread: enabled, wereadStats, ratingChecks
       });
     }
     if (path === "/api/preview") return json(await release(env));
@@ -2323,6 +2435,7 @@ async function handle(req, env) {
       ));
     }
     if (path === "/api/recognize") return recognize(env, body);
+    if (path === "/api/weread/ratings") return json(await fillRatings(env.DB, body?.ids));
     const match = path.match(/^\/api\/weread\/(shelf|notebooks|notes|stats|import)$/);
     if (match) return json(await weread(match[1], body, env));
   }

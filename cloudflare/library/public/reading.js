@@ -169,8 +169,55 @@ function statsView(root) {
   sync();
 }
 
+function ratingHistory() {
+  const stages={isbn:'ISBN 查询',detail:'豆瓣详情',suggest:'豆瓣搜索',match:'版本核对',library:'馆内记录'};
+  const results={
+    rated:'已补齐评分',timeout:'查询超时',network:'连接失败',limited:'访问受限',http:'请求失败',
+    invalid:'无法读取条目',unrated:'豆瓣尚无评分',mismatch:'版本不符',ambiguous:'多个版本待确认',
+    not_found:'未找到条目',insufficient:'缺少核对依据',budget:'本批查询次数已用完',conflict:'藏书有变动，请重试'
+  };
+  const titles=new Map(state.books.map(b=>[b.id,b.title]));
+  const checks=[...(state.ratingChecks||[])].sort((a,b)=>Date.parse(b.checkedAt)-Date.parse(a.checkedAt)).slice(0,50);
+  return `<details class="plain rating-history">
+    <summary>豆瓣查询记录 <small>${checks.length?'最近 '+checks.length+' 条':'暂无记录'}</small></summary>
+    ${checks.map(c=>{
+      const info=join([timestamp(c.checkedAt),stages[c.stage],c.status?'HTTP '+c.status:'',
+        Number.isFinite(c.elapsedMs)?c.elapsedMs+' 毫秒':'',Number.isFinite(c.attempts)?'请求 '+c.attempts+' 次':'']);
+      return `<p><strong>${esc(titles.get(c.bookId)||'已移除的图书')}</strong> · ${esc(results[c.code]||'未核实评分')}
+        <small>${info}</small></p>`;
+    }).join('')||'<p class="muted">导入图书或补齐评分后，可在这里查看查询结果。</p>'}
+  </details>`;
+}
+
+async function fillRatings(ids,button) {
+  let done=0, rated=0, skipped=0;
+  const notices=new Set();
+  try {
+    while (done<ids.length) {
+      const batch=ids.slice(done,done+3);
+      button.textContent=`核对评分 ${done} / ${ids.length}`;
+      const result=await api('/api/weread/ratings',{ids:batch});
+      done+=batch.length;
+      rated+=result.rated;
+      skipped+=result.skipped;
+      if (result.notice) notices.add(result.notice);
+      if (result.limited) {
+        if (!result.notice) notices.add('查询受限，请稍后重试。');
+        if (done<ids.length) notices.add(`剩余 ${ids.length-done} 本已暂停。`);
+        break;
+      }
+    }
+  } catch(e) {
+    if (!done) throw e;
+    notices.add('已暂停。'+e.message);
+  }
+  const summary=`已处理 ${done} / ${ids.length} 本，补齐评分 ${rated} 本`+(skipped?`，跳过 ${skipped} 本`:'');
+  await saved([summary+'。',...notices].join(' '));
+}
+
 export function weread(root,mode='monthly') {
   const imported=state.books.filter(b=>b.source==='weread-shelf'&&b.externalId);
+  const missing=[...new Set(imported.filter(b=>b.doubanRating==null&&(b.isbn||b.doubanUrl)).map(b=>b.externalId))];
   const disabled=state.weread?'':'disabled';
   root.insertAdjacentHTML('beforeend',`<section class="plain weread-stats">
     <div class="split"><h2>阅读统计</h2>
@@ -189,8 +236,10 @@ export function weread(root,mode='monthly') {
     <div class="actions">
       <button class="primary" id="shelf" ${disabled}>读取书架</button>
       ${imported.length?`<button id="sync-books" ${disabled}>更新全部进度（${imported.length} 本）</button>`:''}
+      <button id="fill-ratings" ${missing.length?'':'disabled'}>补齐豆瓣评分（${missing.length} 本）</button>
     </div>
     <small>更新进度仅同步已导入图书的阅读状态和个人统计，保留编辑过的书目信息和笔记。已公开图书的阅读状态会在下次确认发布后更新。</small>
+    <small>补齐评分按 ISBN 或豆瓣链接核对已导入的书，只补充豆瓣评分、链接和核对日期。未补齐的原因可在下方「豆瓣查询记录」查看。</small>
     <div class="error" role="alert" hidden></div>
   </section>
   <section class="plain weread-notes">
@@ -198,23 +247,25 @@ export function weread(root,mode='monthly') {
     <p>按书查看划线和想法，或勾选多本导出为 Markdown 或 JSON。书签仅提供数量。文件下载到本机，不写入书库，也不随书公开。</p>
     <button id="notebooks" ${disabled}>读取笔记本</button>
     <div class="error" role="alert" hidden></div>
-  </section>`);
+  </section>
+  ${ratingHistory()}`);
   statsView($('.weread-stats',root));
   const shelf=$('.weread-shelf',root);
-  bindTask(shelf,'#shelf',async button=>{
-    const update=$('#sync-books',shelf);
-    if (update) update.disabled=true;
-    try {
-      const data=await api('/api/weread/shelf',{});
-      if (button.isConnected) chooseShelf(data);
-    } finally { if (update) update.disabled=false; }
+  function shelfTask(selector,task) {
+    bindTask(shelf,selector,async button=>{
+      const others=all('button:enabled',shelf);
+      for (const b of others) b.disabled=true;
+      try { await task(button); }
+      finally { for (const b of others) b.disabled=false; }
+    });
+  }
+  shelfTask('#shelf',async button=>{
+    const data=await api('/api/weread/shelf',{});
+    if (button.isConnected) chooseShelf(data);
   });
-  if (imported.length) bindTask(shelf,'#sync-books',async button=>{
-    const read=$('#shelf',shelf);
-    read.disabled=true;
-    try {
-      await importShelf(imported.map(b=>b.externalId),true,(n,total)=>{button.textContent=`更新进度 ${n} / ${total}`;});
-    } finally { read.disabled=false; }
+  if (missing.length) shelfTask('#fill-ratings',button=>fillRatings(missing,button));
+  if (imported.length) shelfTask('#sync-books',async button=>{
+    await importShelf(imported.map(b=>b.externalId),true,(n,total)=>{button.textContent=`更新进度 ${n} / ${total}`;});
   });
   bindTask($('.weread-notes',root),'#notebooks',async button=>{
     const data=await api('/api/weread/notebooks',{});
@@ -292,7 +343,7 @@ function remoteLink(value) {
 export async function importShelf(selection, updateOnly, progress=()=>{}, enrich=!updateOnly) {
   const ids=[...new Set(selection)];
   if (!ids.length) throw Error('请先勾选图书。');
-  let added=0, updated=0, enriched=0, rated=0, skipped=0, done=0;
+  let added=0, updated=0, enriched=0, rated=0, skipped=0, done=0, limited=false;
   const batchSize=enrich?5:10;
   const notices=new Set();
   const summary=()=>[
@@ -303,7 +354,7 @@ export async function importShelf(selection, updateOnly, progress=()=>{}, enrich
   try {
     while (done<ids.length) {
       const batch=ids.slice(done,done+batchSize);
-      const result=await api('/api/weread/import',{ids:batch,updateOnly,...(enrich?{enrich:true}:{})});
+      const result=await api('/api/weread/import',{ids:batch,updateOnly,enrich:enrich&&!limited});
       added+=result.added;
       updated+=result.updated;
       enriched+=result.enriched??0;
@@ -311,6 +362,10 @@ export async function importShelf(selection, updateOnly, progress=()=>{}, enrich
       skipped+=result.skipped;
       if (result.notice) notices.add(result.notice);
       done+=batch.length;
+      if (result.limited && done<ids.length) {
+        limited=true;
+        notices.add('本次后续批次继续同步微信读书，暂停查询豆瓣。');
+      }
       progress(done,ids.length,batch);
     }
   } catch(e) {
