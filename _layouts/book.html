@@ -25,7 +25,10 @@ layout: default
                 </dd>
             </dl>
             {% if book.description != '' %}<h2>图书简介</h2><p class="book-text">{{ book.description | escape }}</p>{% endif %}
-            {% if book.review != '' %}<h2>读后感</h2><p class="book-text">{{ book.review | escape }}</p>{% endif %}
+            {% if book.review != '' %}
+            <h2>{% if book.review contains '微信读书评分' or book.review contains '我的微信读书评价' %}评价与读后感{% else %}读后感{% endif %}</h2>
+            <p class="book-text">{{ book.review | escape }}</p>
+            {% endif %}
             {% if book.notes.size > 0 %}
             <section aria-labelledby="reading-notes">
                 <h2 id="reading-notes">阅读笔记</h2>

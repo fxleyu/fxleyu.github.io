@@ -181,6 +181,10 @@ dialog .error {margin:0 24px 18px}
 .shelf-row label>span {min-width:0}
 .shelf-row .warning,.shelf-row .imported {font-size:14px;margin-left:10px}
 .shelf-row a {font-size:14px;padding:6px 0}
+.shelf-options {padding:10px 14px;background:var(--tint);border-radius:6px}
+.shelf-options .check {margin:0;font-weight:600}
+.shelf-options small {margin-left:30px}
+.shelf-options small+.check {margin-top:10px}
 .shelf-tools select {min-width:110px}
 .bar [data-selected] {margin:0}
 .notebook .bar select {width:auto}

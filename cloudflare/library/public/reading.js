@@ -36,7 +36,7 @@ export function parseNotes(text, format = 'auto') {
     if (!Array.isArray(list)) throw Error('请选择 JSON 数组或包含 notes 数组的文件。');
     return list.map(n=>{
       if (typeof n==='string') n={content:n};
-      if (n?.source==='weread') throw Error('微信读书笔记支持单独导出，不支持导入馆内。请从文件中移除。');
+      if (n?.source==='weread') throw Error('微信读书笔记文件仅供导出，请从文件中移除。整书评价可从微信书架导入。');
       if (!n || ![n.content,n.quote,n.text].some(v=>typeof v==='string'&&v.trim())) throw Error('有记录缺少有效的 content、text 或 quote 字段。');
       return {title:n.title||n.bookTitle||'',chapter:n.chapter||'',kind:Object.hasOwn(kinds,n.kind)?n.kind:'note',
         quote:n.quote||'',content:n.content||n.text||'',tags:Array.isArray(n.tags)?n.tags:[],sourceUrl:n.sourceUrl||'',
@@ -232,19 +232,19 @@ export function weread(root,mode='monthly') {
   </section>
   <section class="plain weread-shelf">
     <h2>微信书架</h2>
-    <p>${state.weread?'勾选电子书或有声书导入「我的藏书」，自动补充缺少的书目信息和豆瓣评分。新书默认仅自己可见。已导入的书也可以重新勾选补全。':'连接未启用。请先核对微信读书授权并在管理服务配置连接。'}</p>
+    <p>${state.weread?'勾选电子书或有声书，补充书目、豆瓣评分和微信读书评价。新书默认列入下次公开发布，私密阅读除外。请到<a href="#publish">发布书架</a>核对并确认后再公开。':'连接未启用。请先核对微信读书授权并在管理服务配置连接。'}</p>
     <div class="actions">
       <button class="primary" id="shelf" ${disabled}>读取书架</button>
       ${imported.length?`<button id="sync-books" ${disabled}>更新全部进度（${imported.length} 本）</button>`:''}
       <button id="fill-ratings" ${missing.length?'':'disabled'}>补齐豆瓣评分（${missing.length} 本）</button>
     </div>
-    <small>更新进度仅同步已导入图书的阅读状态和个人统计，保留编辑过的书目信息和笔记。已公开图书的阅读状态会在下次确认发布后更新。</small>
+    <small>重新勾选已导入的书可补全资料和评价。「更新全部进度」只同步阅读进度和状态，保留书目信息、评价和笔记。</small>
     <small>补齐评分按 ISBN 或豆瓣链接核对已导入的书，只补充豆瓣评分、链接和核对日期。未补齐的原因可在下方「豆瓣查询记录」查看。</small>
     <div class="error" role="alert" hidden></div>
   </section>
   <section class="plain weread-notes">
     <h2>微信笔记本</h2>
-    <p>按书查看划线和想法，或勾选多本导出为 Markdown 或 JSON。书签仅提供数量。文件下载到本机，不写入书库，也不随书公开。</p>
+    <p>按书查看划线、想法和点评，或勾选多本导出为 Markdown 或 JSON。书签仅提供数量。导出文件只下载到本机。只有通过微信书架导入的整书评价可随书公开。</p>
     <button id="notebooks" ${disabled}>读取笔记本</button>
     <div class="error" role="alert" hidden></div>
   </section>
@@ -281,7 +281,7 @@ function download(name,content,type) {
 export function backup(root) {
   root.insertAdjacentHTML('beforeend',`<section class="plain">
     <h2>备份个人数据</h2>
-    <p>JSON 用于恢复藏书与个人笔记，包含已导入的微信书目和来源标识。Markdown 用于整理个人笔记。两者均不含微信读书笔记和个人阅读统计。请到<a href="#weread">微信读书</a>单独导出微信笔记。</p>
+    <p>JSON 备份包含藏书、馆内笔记和已导入的微信书目、来源标识及评价。Markdown 只导出馆内笔记。两者均不含微信读书划线、章节想法和个人阅读统计。请到<a href="#weread">微信读书</a>单独导出微信笔记。</p>
     <div class="actions"><button id="export">下载 JSON 备份</button><button id="markdown">导出 Markdown 笔记</button></div>
     <div class="error" role="alert" hidden></div>
     </section>
@@ -340,25 +340,32 @@ function remoteLink(value) {
 }
 
 // Send only the explicitly selected IDs. Completed batches must not be repeated on retry.
-export async function importShelf(selection, updateOnly, progress=()=>{}, enrich=!updateOnly) {
+export async function importShelf(selection, updateOnly, progress=()=>{}, enrich=!updateOnly,
+  {publishNew=true,publishExisting=false,includeReviews=enrich}={}) {
   const ids=[...new Set(selection)];
   if (!ids.length) throw Error('请先勾选图书。');
   let added=0, updated=0, enriched=0, rated=0, skipped=0, done=0, limited=false;
-  const batchSize=enrich?5:10;
+  let reviewed=0, publishCount=0;
+  const batchSize=includeReviews?3:enrich?5:10;
   const notices=new Set();
-  const summary=()=>[
-    updateOnly?'':`新增 ${added} 本`,`更新 ${updated} 本`,
-    enrich?`补充资料 ${enriched} 本，新增豆瓣评分 ${rated} 本`:'',
-    skipped?`跳过 ${skipped} 本`:'',...notices
-  ].filter(Boolean).join('，');
+  function summary() {
+    const counts=[updateOnly?'':`新增 ${added} 本`,`更新 ${updated} 本`,
+      enrich?`补充资料 ${enriched} 本，新增豆瓣评分 ${rated} 本`:'',
+      includeReviews?`更新微信读书评价 ${reviewed} 本`:'',skipped?`跳过 ${skipped} 本`:''];
+    const pending=publishCount?`${publishCount} 本书已列入下次发布，请到「发布」核对并确认。`:'';
+    return [counts.filter(Boolean).join('，')+'。',pending,...notices].filter(Boolean).join(' ');
+  }
   try {
     while (done<ids.length) {
       const batch=ids.slice(done,done+batchSize);
-      const result=await api('/api/weread/import',{ids:batch,updateOnly,enrich:enrich&&!limited});
+      const result=await api('/api/weread/import',{ids:batch,updateOnly,enrich:enrich&&!limited,
+        ...(enrich?{publishNew,publishExisting,includeReviews}:{})});
       added+=result.added;
       updated+=result.updated;
       enriched+=result.enriched??0;
       rated+=result.rated??0;
+      reviewed+=result.reviewed??0;
+      publishCount+=result.publishCount??0;
       skipped+=result.skipped;
       if (result.notice) notices.add(result.notice);
       done+=batch.length;
@@ -370,7 +377,7 @@ export async function importShelf(selection, updateOnly, progress=()=>{}, enrich
     }
   } catch(e) {
     if (!done) throw e;
-    const message=`已处理 ${done} / ${ids.length} 本，${summary()}。${e.message}`;
+    const message=`已处理 ${done} / ${ids.length} 本，${summary()} ${e.message}`;
     await saved(message);
     throw Error(message);
   }
@@ -380,10 +387,20 @@ export async function importShelf(selection, updateOnly, progress=()=>{}, enrich
 function chooseShelf({books,ebookCount,albumCount,hasArticles}) {
   const selectable=b=>b.title&&typeof b.externalId==='string'&&/^(?:album:)?[a-zA-Z0-9_-]{1,160}$/.test(b.externalId);
   const selected=new Set();
+  const localBooks=()=>new Map(state.books.filter(b=>b.source==='weread-shelf'&&b.externalId).map(b=>[b.externalId,b]));
+  let imported=localBooks(), visible=[];
+  const canPublishExisting=books.some(b=>!b.secret && imported.get(b.externalId)?.public===false);
   const d=formDialog('微信读书书架',`
     <p>电子书 ${Number(ebookCount)} 本 · 有声书 ${Number(albumCount)} 本${hasArticles?' · 文章收藏不参与导入':''}</p>
-    <p class="muted">新书默认仅自己可见。重新勾选已导入的书会同步进度和阅读状态，并补充缺失的资料，不覆盖已有书目和笔记。微信笔记可单独导出。</p>
-    <p class="muted">查询豆瓣时只发送 ISBN 或已有的条目标识。仅当非私密电子书缺少 ISBN 时，才会尝试发送书名查询。版本不确定的字段留空。</p>
+    <div class="shelf-options">
+      <label class="check"><input type="checkbox" name="publishNew" checked>新书列入下次公开发布</label>
+      <small>到「发布」确认后才会对所有人可见。私密阅读的新书仅自己可见。</small>
+      ${canPublishExisting?`<label class="check"><input type="checkbox" name="publishExisting">将选中的已有藏书也列入下次发布</label>
+        <small>默认保留原公开范围。勾选后会公开所选书的藏本位置和馆内关联笔记，跳过私密阅读的书。</small>`:''}
+      <label class="check"><input type="checkbox" name="includeReviews" checked>导入微信读书评价</label>
+      <small>电子书的全站评分和我的整书评价随书公开。重新勾选可刷新评价，保留原创短评和手动修改或清空的栏目。划线和章节想法不导入。</small>
+    </div>
+    <p class="muted">同步进度和阅读状态，补充缺少的资料。查询豆瓣时只发送 ISBN 或条目标识。非私密电子书缺少 ISBN 时会尝试用书名查询。</p>
     <div class="toolbar shelf-tools">
       <input type="search" aria-label="搜索微信书架" placeholder="搜索书名、作者或分类">
       <select aria-label="载体" data-medium><option value="">全部载体</option><option value="ebook">电子书</option><option value="audio">有声书</option></select>
@@ -394,21 +411,19 @@ function chooseShelf({books,ebookCount,albumCount,hasArticles}) {
       <button type="button" class="link" data-clear>清空选择</button>
     </div>
     <small data-matches></small>
-    <div data-remote></div>`,'导入或更新',async()=>{
+    <div data-remote></div>`,'导入或更新',async values=>{
       const ids=[...selected];
       try {
         await importShelf(ids,ids.every(id=>imported.has(id)),(done,total,batch)=>{
           batch.forEach(id=>selected.delete(id));
           submit.textContent=`处理中 ${done} / ${total}`;
-        },true);
+        },true,{publishNew:!!values.publishNew,publishExisting:!!values.publishExisting,includeReviews:!!values.includeReviews});
       } catch(e) {
         imported=localBooks();
         filter();
         throw e;
       }
     },{side:'<small data-selected aria-live="polite"></small>',wide:true});
-  const localBooks=()=>new Map(state.books.filter(b=>b.source==='weread-shelf'&&b.externalId).map(b=>[b.externalId,b]));
-  let imported=localBooks(), visible=[];
   const search=$('[type=search]',d), medium=$('[data-medium]',d), status=$('[data-imported]',d);
   const target=$('[data-remote]',d), submit=$('[type=submit]',d), checkAll=$('[data-all]',d);
   const clear=$('[data-clear]',d);
@@ -439,7 +454,7 @@ function chooseShelf({books,ebookCount,albumCount,hasArticles}) {
         <label><input type="checkbox" data-book="${i}" ${selected.has(b.externalId)?'checked':''} ${selectable(b)?'':'disabled'}>
           <span><strong>${esc(b.title||'未提供书名')}</strong>
           ${b.secret?'<span class="warning">私密阅读</span>':''}
-          ${local?'<span class="imported">已导入</span>':''}
+          ${local?`<span class="imported">已导入 · ${local.public?'列入下次发布':'仅自己可见'}</span>`:''}
           <small>${label}</small>${readingInfo(local||b)}
           ${!selectable(b)?'<small>缺少有效书名或标识，无法导入。</small>':''}</span>
         </label>${remoteLink(b.sourceUrl)}

@@ -570,6 +570,19 @@ function source(data, old) {
 }
 __name(source, "source");
 var cleanId = __name((value) => link(optional(value, 100), /^[a-z0-9][a-z0-9_-]*$/i) || crypto.randomUUID(), "cleanId");
+// Keep each imported field independent from the owner's original review. An
+// intentional edit (including clearing a field) wins over later shelf syncs.
+function reviewFields(data, old, restore) {
+  const fields = {};
+  for (const [name,limit] of [["wereadRatingInfo",1000],["wereadReview",12000]]) {
+    const previous = old?.[name] || "";
+    const value = Object.hasOwn(data,name) ? optional(data[name],limit) : previous;
+    const edited = name + "Edited";
+    if (value) fields[name] = value;
+    if (old ? old[edited] || value !== previous : restore && data[edited] === true) fields[edited] = true;
+  }
+  return fields;
+}
 function asBook(data, old = null, restore = false) {
   const linked = old?.source === "weread-shelf" || (!old && restore && data?.source === "weread-shelf");
   const origin = linked ? "weread-shelf" : source(data, old);
@@ -610,6 +623,7 @@ function asBook(data, old = null, restore = false) {
     doubanRating,
     ratingUpdatedAt,
     review: optional(data.review, 12e3),
+    ...(linked ? reviewFields(data, old, restore) : {}),
     articleUrl,
     location: optional(data.location),
     public: data.public === true,
@@ -802,6 +816,11 @@ function coverStatements(db, version, pending) {
   ) AND EXISTS (SELECT 1 FROM publication WHERE id=1 AND version=?)`).bind(version));
   return statements;
 }
+function publishedReview(book) {
+  if (book.source !== "weread-shelf") return book.review;
+  return [book.review, book.wereadRatingInfo && "微信读书评分\n" + book.wereadRatingInfo,
+    book.wereadReview && "我的微信读书评价\n" + book.wereadReview].filter(Boolean).join("\n\n");
+}
 async function snapshot(rows, notes, db, pending) {
   const selected = rows.filter(b => b.public === true && b.source !== "weread");
   const covers = await resolveCovers(selected, db, pending);
@@ -818,7 +837,7 @@ async function snapshot(rows, notes, db, pending) {
     publishedDate: b.publishedDate, isbn: b.isbn, category: b.category, status: b.status,
     description: b.description, coverUrl: coverPattern.test(b.coverUrl) ? b.coverUrl : covers.get(b.coverUrl) || "",
     doubanUrl: b.doubanUrl, doubanRating: b.doubanRating, ratingUpdatedAt: b.ratingUpdatedAt,
-    review: b.review, articleUrl: b.articleUrl, medium: b.medium || "paper", location: b.location || "",
+    review: publishedReview(b), articleUrl: b.articleUrl, medium: b.medium || "paper", location: b.location || "",
     notes: linked.get(b.id) || []
   }));
   const value = JSON.stringify(books);
@@ -1745,11 +1764,11 @@ async function call(env, api_name, fields = {}) {
   return body;
 }
 __name(call, "call");
-async function pages(env, api, key2, initial, cursor, nextValue) {
+async function pages(env, api, key2, initial, cursor, nextValue, maxPages = 35) {
   const rows = [];
   const seen = new Set();
   let params = initial;
-  for (let page = 0; page < 35; page++) {
+  for (let page = 0; page < maxPages; page++) {
     const result = await call(env, api, params);
     rows.push(...entries(result[key2]));
     if (result.hasMore == null || Number(result.hasMore) === 0) return rows;
@@ -1843,24 +1862,22 @@ async function notebooks(env) {
   return { books, total: books.length };
 }
 __name(notebooks, "notebooks");
+function mine(env, bookId, limit) {
+  return pages(env, "/review/list/mine", "reviews", {bookid:bookId, count:100},
+    "synckey", result => result.synckey, limit);
+}
+function matchesBookId(row, bookId) {
+  return [row.bookId, row.bookid, row.book?.bookId].every(value => value == null || id(value) === bookId);
+}
 async function notes(env, bookId) {
   if (!/^[a-zA-Z0-9_-]{1,160}$/.test(bookId)) throw failure2("\u8BF7\u9009\u62E9\u4E00\u672C\u5FAE\u4FE1\u8BFB\u4E66\u7535\u5B50\u4E66\u3002", 400);
   const [marks, reviews] = await Promise.all([
     call(env, "/book/bookmarklist", { bookId }),
-    pages(
-      env,
-      "/review/list/mine",
-      "reviews",
-      { bookid: bookId, count: 100 },
-      "synckey",
-      (result) => result.synckey
-    )
+    mine(env, bookId)
   ]);
   // Only consume the owner's highlights and "mine" reviews for this request.
   // Never flatten comments, quoted reviews or other users' popular highlights.
-  function matchesBook(row) {
-    return [row.bookId, row.bookid, row.book?.bookId].every(value => value == null || id(value) === bookId);
-  }
+  const matchesBook = row => matchesBookId(row, bookId);
   if (!matchesBook(marks)) throw failure2(message);
   const chapters = new Map();
   for (const [index,row] of entries(marks.chapters ?? []).entries()) {
@@ -2144,10 +2161,93 @@ function fillShelfFields(item, fields) {
   return Object.keys(extra).length ? {...item, ...extra} : item;
 }
 
-async function syncShelfBook(env, row, old, notices, catalog) {
+// The owner's endpoint also returns chapter thoughts, excerpts and replies.
+// A book review needs a positive signal, not just an empty chapter name.
+function personalBookReviews(rows, bookId) {
+  const reviews = new Map();
+  const hidden = row => ["secret","isSecret","private","isPrivate","deleted","isDeleted","isHidden"]
+    .some(key => row[key] != null && ![0,"0",false].includes(row[key]));
+  for (const row of rows) {
+    const entry = row.review;
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) throw failure2(message);
+    if (!matchesBookId(row,bookId) || !matchesBookId(entry,bookId) || hidden(row) || hidden(entry)) continue;
+    if (["chapterUid","chapterIdx","chapterId","parentReviewId","replyToReviewId"].some(k =>
+        ![undefined,null,0,"0",""].includes(entry[k])) ||
+        ["chapterName","abstract","range","markText"].some(k => entry[k] != null && String(entry[k]).trim())) continue;
+    const star = metric(entry.star,5);
+    const finished = [false,true,"0","1",0,1].includes(entry.isFinish);
+    const content = text2(entry.content);
+    if (star === null && !(finished && content)) continue;
+    const time = metric(entry.createTime, 253402300799) || 0;
+    const header = [
+      star === null ? "" : star + " / 5 星",
+      finished ? (Number(entry.isFinish) ? "已读完" : "未读完") : "",
+      time ? new Date((time+28800)*1000).toISOString().slice(0,10) : ""
+    ].filter(Boolean).join(" · ");
+    const text = [header,content].filter(Boolean).join("\n");
+    const key = id(entry.reviewId) || text;
+    if (!reviews.has(key) || time > reviews.get(key).time) reviews.set(key, {text,time});
+  }
+  const value = [...reviews.values()].sort((a,b) => b.time-a.time).map(r => r.text).join("\n\n");
+  if (value.length > 12000 || value.includes("\0")) throw failure2(message);
+  return value;
+}
+
+// Whitelist aggregate numbers. Never copy other readers' text, identities,
+// friends, response links or HTML into the library.
+function readerRatings(info, summary) {
+  const parts = [], lines = [];
+  const n = metric(info.newRatingCount);
+  const score = typeof info.newRating === "string" && /^\d{1,3}(?:\.\d+)?$/.test(info.newRating)
+    ? Number(info.newRating) : info.newRating;
+  if (Number.isFinite(score) && score >= 0 && score <= 100 && n !== 0) parts.push(score + " / 100");
+  if (n != null) parts.push(n + " 人评分");
+  const total = metric(summary?.reviewsCnt), recent = metric(summary?.recentTotalCnt);
+  if (total != null) parts.push(total + " 条点评");
+  if (recent != null) parts.push("近期 " + recent + " 条点评");
+  if (parts.length) lines.push(parts.join(" · "));
+  const detail = info.newRatingDetail;
+  if (detail && n) {
+    const counts = ["good","fair","poor"].map(key => metric(detail[key]?.count ?? detail[key]));
+    if (counts.every(count => count != null) && counts.reduce((a,b) => a+b,0) === n) {
+      lines.push("推荐 " + counts[0] + " 人 · 一般 " + counts[1] + " 人 · 不行 " + counts[2] + " 人");
+    }
+  }
+  const members = metric(summary?.deepVUniqueCount), ratio = metric(summary?.deepVRecommendValue,1000);
+  if (members) lines.push(members + " 位资深会员点评" + (ratio == null ? "" : " · 推荐率 " + ratio/10 + "%"));
+  return lines.join("\n");
+}
+
+async function fetchBookReviews(env, bookId, old, notices, maxPages) {
+  const [personal, summary] = await Promise.all([
+    old?.wereadReviewEdited ? null : mine(env, bookId, maxPages).then(rows => personalBookReviews(rows, bookId))
+      .catch(() => { notices.add("部分整书评价未能完整读取，已保留原有评价。可单独勾选该书重试。"); return null; }),
+    old?.wereadRatingInfoEdited ? null : call(env,"/review/list",{bookId,count:1})
+      .then(data => {
+        if (!matchesBookId(data,bookId)) throw failure2(message);
+        return data;
+      }).catch(() => { notices.add("部分微信读书点评统计暂不可用。"); return null; })
+  ]);
+  return {personal,summary};
+}
+
+function applyBookReviews(item, info, reviews) {
+  if (!reviews) return item;
+  const {personal,summary} = reviews;
+  const next = {};
+  if (personal != null && personal !== (item.wereadReview || "")) next.wereadReview = personal;
+  if (!item.wereadRatingInfoEdited && (!item.wereadRatingInfo || (info.bookId && summary))) {
+    const ratings = readerRatings(info,summary);
+    if (ratings && ratings !== item.wereadRatingInfo) next.wereadRatingInfo = ratings;
+  }
+  return Object.keys(next).length ? {...item,...next} : item;
+}
+
+async function syncShelfBook(env, row, old, notices, catalog, options) {
+  const {publishNew, publishExisting, includeReviews, maxPages} = options;
   const audio = row.medium === "audio";
   const bookId = row.externalId;
-  let detail, metadata = {};
+  let detail, reviews, metadata = {};
   if (audio) {
     const albumId = bookId.slice(6);
     const album = await call(env, "/album/info", {albumId}).catch(() => null);
@@ -2156,12 +2256,15 @@ async function syncShelfBook(env, row, old, notices, catalog) {
       metadata = album.albumInfo || {};
     }
   } else {
-    const [progress, info] = await Promise.all([
+    const needInfo = !old || catalog || (includeReviews && !old.wereadRatingInfoEdited);
+    const [progress, info, fetched] = await Promise.all([
       call(env, "/book/getprogress", {bookId}).catch(() => null),
-      old && !catalog ? null : call(env, "/book/info", {bookId}).catch(() => null)
+      needInfo ? call(env, "/book/info", {bookId}).catch(() => null) : null,
+      includeReviews ? fetchBookReviews(env,bookId,old,notices,maxPages) : null
     ]);
+    reviews = fetched;
     if (progress?.book && (!progress.bookId || id(progress.bookId) === bookId)) detail = progress.book;
-    if (!old || catalog) {
+    if (needInfo) {
       if (info && id(info.bookId) === bookId) metadata = info;
       else notices.add("部分出版信息未能获取，已保留书架资料。");
     }
@@ -2169,7 +2272,8 @@ async function syncShelfBook(env, row, old, notices, catalog) {
   const fields = shelfFields(row, metadata);
   let item = old;
   if (!old) {
-    const book = asBook({...fields, title:row.title.slice(0, 400), medium:row.medium, status:row.status, public:false});
+    const book = asBook({...fields, title:row.title.slice(0, 400), medium:row.medium, status:row.status,
+      public:publishNew && !row.secret});
     item = {...book, source:"weread-shelf", externalId:row.externalId};
   } else if (catalog && !old.doubanUrl && !(old.isbn && fields.isbn && old.isbn !== fields.isbn)) {
     item = fillShelfFields(old, fields);
@@ -2184,13 +2288,17 @@ async function syncShelfBook(env, row, old, notices, catalog) {
   // An existing Douban link pins an edition, even if the owner left ISBN blank.
   if (catalog && old?.doubanUrl && item.isbn && item.isbn === fields.isbn) item = fillShelfFields(item, fields);
   const enriched = item !== (old || beforeDouban);
+  const beforeReviews = item;
+  item = applyBookReviews(item, metadata, reviews);
+  const reviewed = item !== beforeReviews;
+  if (old && publishExisting && !row.secret && !old.public) item = {...item,public:true};
   const progress = audio ? null : metric(detail?.progress, 100);
   const readTime = metric(audio ? detail?.listenTime : detail?.recordReadingTime);
   const incomplete = progress === null && readTime === null;
   const now = new Date().toISOString();
   if (incomplete) {
     notices.add("部分进度暂不可用，已有进度未覆盖。");
-    if (old) return item === old ? null : {item:{...item, updatedAt:now}, enriched, rated};
+    if (old) return item === old ? null : {item:{...item, updatedAt:now}, enriched, rated, reviewed};
   }
   const previous = old?.readingStats;
   const readingStats = {
@@ -2203,40 +2311,44 @@ async function syncShelfBook(env, row, old, notices, catalog) {
   const finished = !audio && (row.status === "finished" || readingStats.progress === 100);
   const started = readingStats.progress > 0 || readingStats.readTime > 0 || row.status === "reading";
   const status = finished ? "finished" : started ? "reading" : row.status;
-  return {item:{...item, status, readingStats, updatedAt:now}, enriched, rated};
+  return {item:{...item, status, readingStats, updatedAt:now}, enriched, rated, reviewed};
 }
 
-async function importShelf(env, {ids, updateOnly = false, enrich = !updateOnly}) {
+async function importShelf(env, {ids, updateOnly = false, enrich = !updateOnly,
+    publishNew = true, publishExisting = false, includeReviews = !updateOnly}) {
   if (!Array.isArray(ids) || !ids.length || ids.length > 10 || typeof updateOnly !== "boolean" || typeof enrich !== "boolean" ||
+      typeof publishNew !== "boolean" || typeof publishExisting !== "boolean" || typeof includeReviews !== "boolean" ||
       ids.some(key => typeof key !== "string" || !shelfId.test(key))) fail("请每批选择 1 至 10 本微信读书书目。");
-  // Resolve only authenticated shelf entries. The client never supplies book metadata or publication flags.
+  // Resolve the live shelf's privacy flag server-side. Changing existing visibility is opt-in.
   const [remote, current] = await Promise.all([shelf(env), selectedShelf(env.DB, ids)]);
   const available = new Map(remote.books.filter(b => b.title && b.externalId).map(b => [b.externalId, b]));
   const keys = [...new Set(ids)], notices = new Set(), changes = [];
   const catalog = enrich ? shelfCatalog(notices) : null;
+  // Reserve room for the rest of a batch. A single-book retry can use full pagination.
+  const options = {publishNew, publishExisting, includeReviews, maxPages:keys.length === 1 ? 35 : 5};
   const resolve = async key => {
     const row = available.get(key), previous = current.get(key);
     if (!row || (updateOnly && !previous)) {
       notices.add("部分书目已移出书架或不在馆内，已跳过。");
       return null;
     }
-    const change = await syncShelfBook(env, row, previous?.item, notices, catalog);
+    const change = await syncShelfBook(env, row, previous?.item, notices, catalog, options);
     if (!change) return null;
-    const {item, enriched, rated} = change;
+    const {item, enriched, rated, reviewed} = change;
     const payload = JSON.stringify(item);
     // Compare the original JSON to avoid overwriting a concurrent edit or deletion.
     const statement = previous
       ? env.DB.prepare("UPDATE books SET payload=? WHERE id=? AND payload=?").bind(payload, item.id, previous.payload)
       : env.DB.prepare("INSERT INTO books(id,slug,identity,payload) VALUES(?,?,?,?) ON CONFLICT DO NOTHING")
           .bind(item.id, item.slug, bookKey(item), payload);
-    return {statement, id:item.id, updating: Boolean(previous), enriched, rated};
+    return {statement, id:item.id, updating:Boolean(previous), publish:!previous?.item.public && item.public, enriched, rated, reviewed};
   };
   for (let i = 0; i < keys.length; i += 3) {
     const batch = await Promise.all(keys.slice(i, i + 3).map(resolve));
     changes.push(...batch.filter(Boolean));
   }
   const results = changes.length ? await env.DB.batch(changes.map(c => c.statement)) : [];
-  let added = 0, updated = 0, enriched = 0, rated = 0;
+  let added = 0, updated = 0, enriched = 0, rated = 0, reviewed = 0, publishCount = 0;
   const conflicts = new Set();
   results.forEach((result, i) => {
     if (!result.meta.changes) {
@@ -2246,11 +2358,14 @@ async function importShelf(env, {ids, updateOnly = false, enrich = !updateOnly})
     }
     if (changes[i].enriched) enriched++;
     if (changes[i].rated) rated++;
+    if (changes[i].reviewed) reviewed++;
+    if (changes[i].publish) publishCount++;
     if (changes[i].updating) updated++;
     else added++;
   });
   if (catalog) await catalog.saveChecks(env.DB, conflicts);
-  return {added, updated, enriched, rated, skipped: ids.length - added - updated, notice: [...notices].join(" "), limited:Boolean(catalog?.limited)};
+  return {added, updated, enriched, rated, reviewed, publishCount,
+    skipped: ids.length - added - updated, notice: [...notices].join(" "), limited:Boolean(catalog?.limited)};
 }
 
 async function weread(action, params, env = {}) {

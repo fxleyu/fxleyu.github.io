@@ -270,11 +270,19 @@ export function editBook(book = {}, replace, options = {}) {
       <p class="muted" id="rating-hint" role="status"></p>
       <h3>公开书架</h3>
       <div class="fields">
+        ${book.source==='weread-shelf'?`
+          <label class="field wide">微信读书全站评分与统计 · 随书公开
+            <textarea name="wereadRatingInfo" maxlength="1000" rows="2">${esc(book.wereadRatingInfo)}</textarea>
+          </label>
+          <label class="field wide">我的微信读书整书评价 · 随书公开
+            <textarea name="wereadReview" maxlength="12000" rows="4" placeholder="星级、日期和评价正文">${esc(book.wereadReview)}</textarea>
+          </label>
+          <small class="wide">保存手动修改或清空的栏目后，再次导入会保留该栏的内容。微信读书评价与原创短评分开保存。</small>`:''}
         ${area('原创短评','review',book.review)}
         ${field('关联文章','articleUrl',book.articleUrl,'placeholder="主页文章地址"','wide')}
       </div>
       <label class="check"><input type="checkbox" name="public" ${book.public?'checked':''}>列入下次公开发布</label>
-      <p class="muted">确认发布后，读者能看到这本书的封面、载体、藏本位置及所有关联笔记。保存只更新馆内数据。</p>`}`;
+      <p class="muted">确认发布后，读者能看到这本书的封面、载体、评价、原创短评、藏本位置及所有关联笔记。保存只更新馆内数据。</p>`}`;
   const d = formDialog(editing?'编辑藏书':replace?'核对版本':'手动录入',body,replace?'确定版本':editing?'保存修改':'确认入库',async values => {
     if (encodingCover) throw Error('请等待封面处理完毕。');
     values.title = values.title.trim();

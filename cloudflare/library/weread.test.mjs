@@ -56,6 +56,8 @@ function setup(t) {
     },
     '/book/info': {bookId:'a',publisher:'Press',intro:'Intro',isbn:'9780306406157'},
     '/book/getprogress': {bookId:'a',book:{progress:1,recordReadingTime:68,updateTime:1700000001}},
+    '/review/list/mine': {reviews:[]},
+    '/review/list': {},
     '/album/info': {albumInfo:{albumId:'a',finish:1},albumInfoExtra:{trackProgress:100,listenTime:803}},
     '/readdata/detail': {baseTime:1700000000,totalReadTime:3625,dayAverageReadTime:67,readDays:3,
       shareInfo:{hadReadingCount:9,finishReadingCount:2,hadReadingBookIds:['not-for-export']},readTimes:{1:123}}
@@ -86,7 +88,8 @@ function setup(t) {
       const body=await req.json();
       if(body.skill_version==='1.0.7' && !body.params && Object.hasOwn(replies,body.api_name)) {
         calls.push(body);
-        return Response.json({data:replies[body.api_name]});
+        const reply=replies[body.api_name];
+        return Response.json({data:typeof reply==='function'?reply(body):reply});
       }
     }
     unexpected.push(new URL(req.url).pathname);
@@ -128,6 +131,15 @@ function checkLog(log,bookId,code) {
   assert.ok(Number.isInteger(log.attempts) && log.attempts>=0);
 }
 
+const reviewCalls=calls=>calls.filter(c=>c.api_name.startsWith('/review/'));
+function checkReviewCalls(calls,bookId) {
+  assert.deepEqual(reviewCalls(calls).sort((a,b)=>a.api_name.localeCompare(b.api_name)),[
+    {api_name:'/review/list',skill_version:'1.0.7',bookId,count:1},
+    {api_name:'/review/list/mine',skill_version:'1.0.7',bookid:bookId,count:100}
+  ]);
+  assert.deepEqual(calls.filter(c=>c.api_name==='/book/info').map(c=>c.bookId),[bookId]);
+}
+
 test('only selected items from the live shelf are imported, including separate audio editions',async t=>{
   const {api,calls}=setup(t);
   const list=await api('weread/shelf',{});
@@ -137,7 +149,8 @@ test('only selected items from the live shelf are imported, including separate a
   const result=await api('weread/import',{ids:['a','a','album:a','removed'],public:true,books:[{title:'ignored'}]});
   assert.equal(result.added,2);
   assert.equal(result.skipped,2);
-  assert.deepEqual(calls.filter(c=>c.bookId).map(c=>c.bookId),['a','a']);
+  checkReviewCalls(calls,'a');
+  assert.deepEqual(calls.filter(c=>c.api_name==='/book/getprogress').map(c=>c.bookId),['a']);
   assert.equal(calls.find(c=>c.albumId).albumId,'a');
   const {books}=await api('state');
   assert.equal(books.length,2);
@@ -149,8 +162,163 @@ test('only selected items from the live shelf are imported, including separate a
   assert.equal(audio.status,'reading');
   assert.equal(audio.readingStats.progress,null);
   assert.equal(audio.readingStats.readTime,803);
-  assert.ok(books.every(b=>b.source==='weread-shelf' && b.public===false));
+  assert.ok(books.every(b=>b.source==='weread-shelf'));
+  assert.equal(book.public,false);
+  assert.equal(audio.public,true);
+  assert.deepEqual((await api('preview')).books.map(b=>b.slug),[audio.slug]);
+});
+
+test('ordinary ebooks enter the next preview while private audio stays out of the confirmed release',async t=>{
+  const {api,env,replies}=setup(t);
+  const shelf=replies['/shelf/sync'];
+  shelf.books[0].secret=0;
+  shelf.albums[0].albumInfoExtra.secret=1;
+  const result=await api('weread/import',{ids:['a','album:a'],publishNew:true});
+  assert.equal(result.added,2);
+  const {books:[ebook,audio]}=await api('state');
+  assert.equal(ebook.public,true);
+  assert.equal(audio.public,false);
+  const preview=await api('preview');
+  assert.deepEqual(preview.books.map(b=>b.slug),[ebook.slug]);
+  assert.equal(preview.diff.added,1);
+  const publication=()=>env.PUBLIC_DB.raw.prepare('SELECT json FROM publication WHERE id=1').get();
+  assert.equal(publication(),undefined);
+  const {version,baseVersion}=preview;
+  assert.deepEqual(await api('releases',{version,baseVersion}),{version,count:1});
+  assert.deepEqual(JSON.parse(publication().json),{version,books:preview.books});
+  assert.doesNotMatch(publication().json,/Audio A|externalId|readingStats|ratingChecks/);
+});
+
+test('publishNew only sets the initial visibility and review requests can be controlled separately',async t=>{
+  const {api,calls,replies}=setup(t);
+  replies['/shelf/sync'].books[0].secret=0;
+  const ids=['a','album:a'];
+  const imported=await api('weread/import',{ids,publishNew:false,includeReviews:false});
+  assert.equal(imported.reviewed,0);
+  assert.deepEqual(reviewCalls(calls),[]);
+  const {books:[ebook,audio]}=await api('state');
+  assert.equal(ebook.public,false);
+  assert.equal(audio.public,false);
   assert.deepEqual((await api('preview')).books,[]);
+  await api('books/'+audio.id,{...audio,public:true},200,'PUT');
+  calls.length=0;
+  replies['/book/info'].newRating=85;
+  replies['/book/info'].newRatingCount=123;
+  replies['/review/list/mine'].reviews=[{review:{bookId:'a',reviewId:'mine',star:4,isFinish:1,content:'读后评价'}}];
+  const updated=await api('weread/import',{ids,updateOnly:true,includeReviews:true,publishNew:false});
+  assert.equal(updated.reviewed,1);
+  checkReviewCalls(calls,'a');
+  const current=(await api('state')).books;
+  assert.deepEqual(current.map(b=>b.public),[false,true]);
+  await api('books/'+audio.id,{...current[1],public:false},200,'PUT');
+  await api('weread/import',{ids,publishNew:true});
+  assert.deepEqual((await api('state')).books.map(b=>b.public),[false,false]);
+});
+
+test('including older imports is explicit, limited to selected non-secret books and still needs confirmation',async t=>{
+  const {api,replies}=setup(t);
+  const ids=['a','b','album:a'];
+  const first=await api('weread/import',{ids,publishNew:false,enrich:false});
+  assert.equal(first.publishCount,0);
+  replies['/book/getprogress']={errcode:4};
+  const ordinary=await api('weread/import',{ids,updateOnly:true,enrich:true});
+  assert.equal(ordinary.publishCount,0);
+  const selected=await api('weread/import',{ids:['a','b'],updateOnly:true,enrich:true,publishExisting:true});
+  assert.equal(selected.publishCount,1);
+  assert.deepEqual((await api('preview')).books.map(b=>b.title),['Other']);
+  assert.equal((await api('weread/import',{ids:['b'],publishExisting:true})).publishCount,0);
+});
+
+test('publish only verified whole-book opinions and numeric community aggregates for a selected ebook',async t=>{
+  const {api,replies,env,calls}=selected(t);
+  Object.assign(replies['/book/info'],{newRating:91,newRatingCount:112,
+    newRatingDetail:{good:101,fair:8,poor:3,extra:'EXCLUDED'}});
+  const one={reviewId:'one',bookId:'a',isFinish:0,star:4,content:'读到一半，节奏很好。',
+    createTime:1700000000,author:{name:'EXCLUDED'},readerLink:'https://example.com/EXCLUDED'};
+  replies['/review/list/mine']=body=>body.synckey===37 ? {reviews:[
+    {review:one},{review:{reviewId:'two',star:-1,isFinish:true,content:'结尾很精彩。',createTime:1700100000}},
+    {review:{reviewId:'zero',star:0}},{review:{reviewId:'stars-only',star:5}},
+    {review:{reviewId:'unknown',star:-1,content:'EXCLUDED'}},
+    {bookId:'other',review:{isFinish:1,content:'EXCLUDED'}}
+  ]} : {hasMore:1,synckey:37,reviews:[
+    {review:one,comments:[{content:'EXCLUDED'}]},
+    ...[{chapterName:'chapter'},{chapterUid:3},{chapterIdx:1},{range:'2-7'},{abstract:'quote'},
+      {secret:1},{isPrivate:1},{deleted:true},{bookId:'b'},{parentReviewId:'parent'}]
+      .map((extra,i)=>({review:{...one,reviewId:'skip'+i,content:'EXCLUDED',...extra}}))
+  ]};
+  replies['/review/list']={reviewsCnt:90,recentTotalCnt:10,deepVUniqueCount:20,deepVRecommendValue:850,
+    friendCommentUsers:[{name:'EXCLUDED'}],reviews:[{review:{review:{content:'EXCLUDED'}}}]};
+  const result=await api('weread/import',{ids:['a'],enrich:false});
+  assert.equal(result.publishCount,1);
+  assert.equal(result.reviewed,1);
+  assert.deepEqual(calls.filter(c=>c.api_name==='/review/list/mine').map(c=>c.synckey),[undefined,37]);
+  const {books:[book]}=await api('state');
+  assert.match(book.wereadRatingInfo,/91 \/ 100 · 112 人评分 · 90 条点评 · 近期 10 条点评/);
+  assert.match(book.wereadRatingInfo,/推荐 101 人 · 一般 8 人 · 不行 3 人/);
+  assert.match(book.wereadRatingInfo,/20 位资深会员点评 · 推荐率 85%/);
+  assert.equal(book.wereadReview.match(/读到一半/g).length,1);
+  assert.match(book.wereadReview,/已读完 · 2023-11-16\n结尾很精彩。/);
+  assert.match(book.wereadReview,/4 \/ 5 星 · 未读完 · 2023-11-15/);
+  assert.match(book.wereadReview,/0 \/ 5 星/);
+  assert.match(book.wereadReview,/5 \/ 5 星/);
+  const preview=await api('preview');
+  assert.equal(preview.books[0].review,'微信读书评分\n'+book.wereadRatingInfo+'\n\n我的微信读书评价\n'+book.wereadReview);
+  await api('releases',{version:preview.version,baseVersion:preview.baseVersion});
+  const published=env.PUBLIC_DB.raw.prepare('SELECT json FROM publication').get().json;
+  assert.match(published,/结尾很精彩/);
+  assert.doesNotMatch(published,/EXCLUDED|externalId|wereadReview|readingStats|reviewId|readerLink/);
+  assert.doesNotMatch(JSON.stringify(await api('export')),/EXCLUDED/);
+});
+
+test('reimport refreshes untouched reviews and respects edited or cleared fields even after a restore',async t=>{
+  const {api,replies,calls,DB}=selected(t);
+  const sync=()=>api('weread/import',{ids:['a'],enrich:false});
+  const entry={star:3,content:'初读'};
+  replies['/review/list/mine']={reviews:[{review:entry}]};
+  replies['/book/info'].newRating=70;
+  await sync();
+  assert.equal((await sync()).reviewed,0);
+  const [first]=(await api('state')).books;
+  await api('books/'+first.id,{...first,review:'原创短评',wereadRatingInfo:'手动核对',public:false},200,'PUT');
+  entry.content='重读';
+  replies['/book/info'].newRating=80;
+  const next=await sync();
+  assert.equal(next.publishCount,0);
+  assert.equal(next.reviewed,1);
+  const [updated]=(await api('state')).books;
+  assert.match(updated.wereadReview,/重读/);
+  assert.equal(updated.wereadRatingInfo,'手动核对');
+  assert.deepEqual((await api('preview')).books,[]);
+  await api('books/'+updated.id,{...updated,wereadReview:'',public:true},200,'PUT');
+  const backup=await api('export');
+  DB.raw.exec('DELETE FROM books');
+  await api('restore',backup);
+  calls.length=0;
+  assert.equal((await sync()).reviewed,0);
+  assert.deepEqual(reviewCalls(calls),[]);
+  assert.equal((await api('preview')).books[0].review,'原创短评\n\n微信读书评分\n手动核对');
+});
+
+test('failed, partial or oversized review responses do not replace an existing review or block the book',async t=>{
+  const {api,replies}=selected(t);
+  const sync=()=>api('weread/import',{ids:['a'],enrich:false});
+  replies['/review/list/mine']={reviews:[{review:{star:4,content:'kept'}}]};
+  replies['/review/list']={reviewsCnt:35};
+  await sync();
+  replies['/review/list']={errcode:5};
+  for(const bad of [{errcode:5},{reviews:[{review:{star:4,content:'partial'}}],hasMore:1},
+    {reviews:[{review:{isFinish:1,content:'长'.repeat(12001)}}]}]){
+    replies['/review/list/mine']=bad;
+    const result=await sync();
+    assert.equal(result.updated,1);
+    assert.match(result.notice,/整书评价/);
+    const [book]=(await api('state')).books;
+    assert.match(book.wereadReview,/kept/);
+    assert.match(book.wereadRatingInfo,/35 条点评/);
+  }
+  replies['/review/list/mine']={reviews:[]};
+  assert.equal((await sync()).reviewed,1);
+  assert.doesNotMatch((await api('preview')).books[0].review,/kept/);
 });
 
 test('selected WeRead ISBN resolves through the official Douban redirect without sending shelf details',async t=>{
@@ -161,7 +329,7 @@ test('selected WeRead ISBN resolves through the official Douban redirect without
   assert.equal(result.enriched,1);
   assert.equal(result.rated,1);
   assert.deepEqual(catalog.requests,['/isbn/'+isbn+'/','/subject/123/']);
-  assert.deepEqual(calls.filter(c=>c.bookId).map(c=>c.bookId),['a','a']);
+  checkReviewCalls(calls,'a');
   const {books,ratingChecks}=await api('state');
   assert.equal(books.length,1);
   const [book]=books;
@@ -178,7 +346,7 @@ test('selected WeRead ISBN resolves through the official Douban redirect without
   assert.equal(book.description,'来自豆瓣的简介。');
   assert.equal(book.descriptionSource,'douban');
   assert.equal(book.readingStats.progress,1);
-  assert.equal(book.public,false);
+  assert.equal(book.public,true);
   assert.equal(book.source,'weread-shelf');
   assert.equal(book.externalId,'a');
 });
@@ -216,9 +384,12 @@ test('reselection fills gaps on existing books, but progress-only sync skips the
   await api('notes',{notes:[{bookId:first.id,content:'PRIVATE'}]});
   replies['/book/getprogress'].book.progress=41;
   catalog.requests.length=0;
+  calls.length=0;
   catalog.status=200;
   const progress=await api('weread/import',{ids:['a'],updateOnly:true});
   assert.equal(progress.updated,1);
+  assert.equal(progress.reviewed,0);
+  assert.deepEqual(reviewCalls(calls),[]);
   assert.deepEqual(catalog.requests,[]);
   const {books:[synced],ratingChecks:afterSync}=await api('state');
   assert.deepEqual(afterSync,ratingChecks);
@@ -231,6 +402,7 @@ test('reselection fills gaps on existing books, but progress-only sync skips the
   assert.equal(next.skipped,1);
   assert.equal(next.enriched,1);
   assert.equal(next.rated,1);
+  assert.deepEqual(reviewCalls(calls),[]);
   assert.ok(calls.every(c=>!c.bookId||c.bookId==='a'));
   assert.deepEqual(catalog.requests,['/isbn/'+isbn+'/','/subject/123/']);
   const {books,notes}=await api('state');
@@ -338,7 +510,7 @@ for(const info of [{publisher},{publishTime:'2020-05-01'}]) {
     const [book]=(await api('state')).books;
     assert.equal(book.isbn,isbn);
     assert.equal(book.doubanRating,8.6);
-    assert.equal(book.public,false);
+    assert.equal(book.public,true);
   });
 }
 
@@ -659,7 +831,9 @@ test('stats use server totals in seconds and distinct periods, preserve zero and
 test('no gateway call for invalid selection, invalid options, anonymous, disabled or unconfigured requests',async t=>{
   const {api,calls,env,catalog}=setup(t);
   for(const ids of [[],[''],['../a'],['a',{}],Array(11).fill('a')]) await api('weread/import',{ids},400);
-  for(const enrich of ['true','false',1,null,{},[]]) await api('weread/import',{ids:['a'],enrich},400);
+  for(const key of ['enrich','includeReviews','publishNew','publishExisting']) {
+    for(const value of ['true','false',1,null,{},[]]) await api('weread/import',{ids:['a'],[key]:value},400);
+  }
   await api('weread/stats',{mode:'daily'},400);
   await api('books',{books:[{title:'Unverified',source:'weread-shelf',externalId:'a'}]},400);
   for(const path of ['weread/stats','weread/import']) await api(path,{},401,'POST',false);
