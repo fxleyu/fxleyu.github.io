@@ -253,11 +253,19 @@ function applySharingChanges(data,d) {
   if (!count&&!data.deleteReadingStats) return true;
   return confirm(`确认删除${join([count?count+' 条微信读书笔记':'',data.deleteReadingStats?'本书的阅读统计':''])}？仅删除馆内副本，微信读书原始记录不变。`);
 }
+// A photo draft without a public flag follows the current batch setting.
+// A saved book with a missing flag remains private, as it was before editing.
+export function entryVisibility(book, publishDefault=true) {
+  if (book.source==='weread') return false;
+  if (book.public!==undefined) return book.public===true;
+  return !book.id && ['manual','photo'].includes(book.source||'manual') && publishDefault;
+}
+
 export function editBook(book = {}, replace, options = {}) {
   const editing = Boolean(book.id);
   const privateOnly = book.source==='weread';
   const path = '/api/books/'+encodeURIComponent(book.id);
-  let verifyEdition=false, encodingCover=false;
+  let verifyEdition=false, encodingCover=false, visibilityChanged=false;
   const body = `
     ${privateOnly?'<p class="callout">微信读书记录仅供个人查看。</p>':`
       ${options.image?comparison:''}
@@ -320,7 +328,7 @@ export function editBook(book = {}, replace, options = {}) {
       <p class="muted" id="rating-hint" role="status"></p></details>
       <h3>公开范围与评价</h3>
       ${book.wereadSync?.sourcePrivate?'<p class="callout">微信读书中已设为私密。请核对本书在公开书架上的分享范围。</p>':''}
-      <label class="check"><input type="checkbox" name="public" ${book.public?'checked':''}>列入下次公开发布</label>
+      <label class="check"><input type="checkbox" name="public" ${entryVisibility(book,options.publishDefault)?'checked':''}>列入下次公开发布</label>
       <small data-visibility></small>
       <div class="fields">
         ${book.source==='weread-shelf'?`
@@ -355,23 +363,29 @@ export function editBook(book = {}, replace, options = {}) {
       data.statusManual=!!values.statusManual;
       delete data.wereadSync;
     }
-    if (replace) replace(data);
+    if (replace) replace(data,visibilityChanged);
     else if (editing) { await api(path,data,'PUT'); await saved('已保存修改'); }
     else await addRows('books',[data]);
-  },{side:editing?'<button type="button" class="link danger" data-delete>删除藏书</button>':''});
+  },{side:editing?'<button type="button" class="link danger" data-delete>删除藏书</button>':
+    privateOnly?'':'<small data-selected role="status"></small>'});
   showImage(d,options.image);
   for (const el of all('.book-section input',d)) el.addEventListener('invalid',()=>{el.closest('details').open=true;});
   if (editing) bindDelete(d,path,`确定从馆内删除《${book.title}》？公开书目还需重新发布才能撤下。`);
   if (privateOnly) return;
   const sharing=$('[name=public]',d);
-  sharing.onchange=()=>{ $('[data-visibility]',d).textContent=sharing.checked?
-    '保存后请到「发布」核对，确认发布后才会更新公开书架。':'下次发布不包含。已公开的内容需等新版上线后才会撤下。'; };
+  function showVisibility() {
+    if (!editing) $('[data-selected]',d).textContent=sharing.checked?'列入下次公开发布':'仅自己可见';
+    $('[data-visibility]',d).textContent=sharing.checked?
+      '保存后请到「发布」预览并确认，公开书架才会更新。':
+      editing?'下次发布不包含。已公开的内容需等新版上线后才会撤下。':'入库后仅自己可见，可随时编辑公开范围。';
+  }
+  sharing.onchange=()=>{ visibilityChanged=true; showVisibility(); };
   if (options.withdraw) {
     sharing.checked=false;
     sharing.focus({preventScroll:true});
     sharing.scrollIntoView({block:'center'});
   }
-  sharing.onchange();
+  showVisibility();
   if (book.source==='weread-shelf') $('[name=status]',d).onchange=()=>{ $('[name=statusManual]',d).checked=true; };
   if (options.focusSharing) {
     const control=$('[data-share]',d);
@@ -433,7 +447,7 @@ export function editBook(book = {}, replace, options = {}) {
     const uploaded=b.coverUrl.startsWith('data:');
     f.coverUrl.closest('label').hidden=uploaded;
     $('[data-remove-cover]',d).hidden=!b.coverUrl;
-    $('[data-cover-status]',d).textContent=uploaded?'已选择私人封面。移除后可改用链接。':'';
+    $('[data-cover-status]',d).textContent=uploaded?'已选择封面，发布本书时会公开缩略图。移除后可改用链接。':'';
     const q=b.isbn.trim()||b.title.trim();
     const item=subject(b.doubanUrl);
     const a=$('[data-douban]',d);
@@ -703,9 +717,16 @@ export function openPhoto() {
   };
 }
 
+export function selectedPhotoBooks(rows,publishDefault) {
+  return rows.filter(row=>row.chosen).map(({book})=>{
+    if (!book.title?.trim()) throw Error('请填写所有选中书目的书名。');
+    return {...book,isbn:isbn13(book.isbn),public:entryVisibility(book,publishDefault)};
+  });
+}
+
 function reviewCandidates(books,notice,image,ai) {
   const rows=books.map(b=>({
-    original:b, book:{title:b.title,author:b.author,isbn:b.isbn,source:'photo',public:false},
+    original:b, book:{title:b.title,author:b.author,isbn:b.isbn,source:'photo'},
     chosen:true, pending:true, touched:false
   }));
   let running=false, stopped=false;
@@ -721,13 +742,14 @@ function reviewCandidates(books,notice,image,ai) {
         <button type="button" data-stop hidden>停止后续补全</button></div>
       <small>联网补全优先按书名、作者和 ISBN 查询${priority()}。${ai?'已启用 OpenAI 辅助，可能消耗 API 额度。':'未启用 OpenAI 辅助。'}馆内匹配不联网。</small>
     </div>
-    <div class="split"><label><input type="checkbox" checked id="check-all"> 全选</label>
+    <div class="split"><label class="check"><input type="checkbox" checked id="check-all">全选入库</label>
       <button type="button" class="link" id="append">＋ 补录遗漏</button></div>
+    <div class="shelf-options">
+      <label class="check"><input type="checkbox" checked data-publish-batch>本批新书默认列入下次公开发布</label>
+      <small>单本设置优先。重复书保留馆内设置。入库后请到「发布」预览并确认，读者才能看到新书。</small>
+    </div>
     <div id="candidates"></div>`,'选中入库',async()=>{
-    const checked=rows.filter(row=>row.chosen).map(({book})=>{
-      if (!book.title?.trim()) throw Error('请填写所有选中书目的书名。');
-      return {...book,isbn:isbn13(book.isbn)};
-    });
+    const checked=selectedPhotoBooks(rows,publishBatch.checked);
     const undecided=rows.filter(r=>r.chosen&&r.match&&!r.applied).length;
     const tips=[running?'书目仍在补全，入库将停止后续查询。':'',
       undecided?`还有 ${undecided} 本未点「采用此版本」，候选信息不会写入。`:'',
@@ -735,9 +757,11 @@ function reviewCandidates(books,notice,image,ai) {
     if (tips.length&&!confirm(tips.join('\n')+'\n确定仅保存当前已填写的字段？'))return false;
     stopped=true;
     await addRows('books',checked);
-  },{wide:true});
+  },{wide:true,side:'<small data-selected role="status"></small>'});
   showImage(d,image);
   bindCoverErrors(d);
+  const publishBatch=$('[data-publish-batch]',d);
+  publishBatch.onchange=sync;
   const progress=$('[data-progress]',d);
   const more=$('[data-continue]',d), basic=$('[data-basic]',d), stop=$('[data-stop]',d);
   const available=()=>rows.filter(r=>r.chosen&&r.pending&&!r.touched);
@@ -755,7 +779,14 @@ function reviewCandidates(books,notice,image,ai) {
   function sync() {
     $('#check-all',d).checked=rows.every(r=>r.chosen);
     $('#check-all',d).indeterminate=!$('#check-all',d).checked&&rows.some(r=>r.chosen);
-    rows.forEach(({book:b,element,original,touched},i)=>{
+    let chosen=0, publishing=0;
+    rows.forEach(({book:b,element,original,touched,chosen:selected},i)=>{
+      const toggle=$('[data-publish]',element);
+      toggle.checked=selected&&entryVisibility(b,publishBatch.checked);
+      toggle.disabled=!selected;
+      $('[data-follow-batch]',element).hidden=!selected||b.public===undefined;
+      if (selected) chosen++;
+      if (toggle.checked) publishing++;
       const same=c=> b.isbn&&c.isbn ? isbnKey(c.isbn)===isbnKey(b.isbn) : b.title&&normalize(b.title)===normalize(c.title);
       const duplicate=state.books.some(same)||rows.slice(0,i).some(r=>r.chosen&&same(r.book));
       const missing=[!b.title&&'书名',!b.author&&'作者',!b.isbn&&'ISBN'].filter(Boolean);
@@ -765,6 +796,8 @@ function reviewCandidates(books,notice,image,ai) {
       ].filter(Boolean).join(' · ');
       $('[data-meta]',element).textContent=[b.publisher,b.publishedDate,b.doubanRating!=null?'豆瓣 '+b.doubanRating:''].filter(Boolean).join(' · ');
     });
+    $('[data-selected]',d).textContent=`选中 ${chosen} 本 · 待发布 ${publishing} 本 · 仅自己可见 ${chosen-publishing} 本`;
+    $('[type=submit]',d).disabled=!chosen;
     controls();
   }
   function renderMatch(row) {
@@ -795,14 +828,20 @@ function reviewCandidates(books,notice,image,ai) {
     const element=document.createElement('div');
     row.element=element;
     element.className='candidate';
-    element.innerHTML=`<div class="split"><label><input type="checkbox" data-chosen checked> 第 ${i+1} 本</label>
+    element.innerHTML=`<div class="split"><label><input type="checkbox" data-chosen checked> 第 ${i+1} 本入库</label>
       <button type="button" class="link" data-edition>查找 / 核对版本</button></div>
       ${row.original?`<small>照片识别　${summary(row.original)}</small>`:''}
       <small class="warning" data-hint></small>
       <div class="three">${field('书名','title',b.title)}${field('作者','author',b.author)}${field('ISBN','isbn',b.isbn)}</div>
-      <small data-meta></small><div data-match></div>`;
+      <small data-meta></small><div data-match></div>
+      <div class="split">
+        <label class="check"><input type="checkbox" data-publish aria-label="第 ${i+1} 本列入下次公开发布">列入下次公开发布</label>
+        <button type="button" class="link" data-follow-batch hidden>跟随本批设置</button>
+      </div>`;
     $('#candidates',d).append(element);
     $('[data-chosen]',element).onchange=e=>{row.chosen=e.target.checked;sync();};
+    $('[data-publish]',element).onchange=e=>{row.book.public=e.target.checked;sync();};
+    $('[data-follow-batch]',element).onclick=()=>{delete row.book.public;sync();};
     for (const input of all('input[name]',element)) input.oninput=()=>{
       row.touched=true;row.match=null;row.applied=false;row.pending=false;
       const edited=row.book;
@@ -817,10 +856,12 @@ function reviewCandidates(books,notice,image,ai) {
     };
     $('[data-edition]',element).onclick=()=>{
       row.touched=true;
-      editBook(row.book,updated=>{
+      editBook(row.book,(updated,visibilityChanged)=>{
+        // Checking an edition alone must not turn the batch default into an override.
+        if (!visibilityChanged&&row.book.public===undefined) delete updated.public;
         row.book=updated;row.match=null;row.applied=true;row.pending=false;row.message='已手动核对版本。';
         renderMatch(row);sync();
-      },{image,ai});
+      },{image,ai,publishDefault:publishBatch.checked});
       controls();
     };
   }
@@ -885,7 +926,7 @@ function reviewCandidates(books,notice,image,ai) {
     sync();
   };
   $('#append',d).onclick=()=>{
-    const row={book:{title:'',source:'photo',public:false},chosen:true,touched:true};
+    const row={book:{title:'',source:'photo'},chosen:true,touched:true};
     append(row,rows.length);
     rows.push(row);
     sync();

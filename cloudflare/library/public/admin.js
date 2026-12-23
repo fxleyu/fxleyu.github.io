@@ -77,11 +77,11 @@ function library(books) {
     ${books?`<div class="options">
       <select aria-label="分类" id="category"><option value="">全部分类</option>
         ${categories.map(c=>`<option ${c===category?'selected':''}>${esc(c)}</option>`).join('')}</select>
-      <select aria-label="公开范围" id="visibility"><option value="">全部公开设置</option><option value="own">下次发布不包含</option><option value="share">列入下次发布</option></select>
+      <select aria-label="公开范围" id="visibility"><option value="">全部公开设置</option><option value="own">下次发布不包含（${data.filter(b=>b.public!==true).length}）</option><option value="share">列入下次发布（${data.filter(b=>b.public===true).length}）</option></select>
       <select aria-label="资料完整度" id="quality"><option value="">全部资料</option>
         ${Object.entries(gaps).map(([key,[label,predicate]])=>`<option value="${key}">${label}（${data.filter(predicate).length}）</option>`).join('')}</select>
       ${missing.length?`<button class="link" id="check-ratings">核对豆瓣评分（${missing.length} 本缺分）</button>`:''}</div>
-      <div class="aside-note"><p>${state.books.filter(b=>b.public).length} 本列入下次发布</p><a href="#publish">预览公开书架 →</a></div>`:
+      <div class="aside-note"><p>${state.books.filter(b=>b.public===true).length} 本列入下次发布</p><a href="#publish">预览公开书架 →</a></div>`:
       '<p class="aside-note">笔记按书归类，最近有笔记的书排在前面。可在<a href="#weread">微信读书</a>导出原始笔记。</p>'}
     </aside>
     <section>
@@ -131,7 +131,7 @@ function library(books) {
       if (!books&&noteSource&&(noteSource==='weread')!==(item.source==='weread-shelf')) return false;
       if (books&&quality&&!gaps[quality][1](item)) return false;
       if (books&&category&&category!==item.category) return false;
-      if (books&&visibility&&(visibility==='share')!==Boolean(item.public)) return false;
+      if (books&&visibility&&(visibility==='share')!==(item.public===true)) return false;
       if (!q) return true;
       if (!books) return matches([...noteFields(item),catalog.get(item.bookId)?.title],q);
       return matches([item.title,item.author,item.isbn,item.publisher,item.description,item.category,item.location,
@@ -149,6 +149,7 @@ function library(books) {
     const linked=groups?.filter(g=>g.book).length;
     const heading=linked?`${linked} 本书 · `:'';
     $('#summary').textContent=`${heading}共 ${rows.length} ${books?'本':'条'}${data.length!==rows.length?'　/　全部 '+data.length:''}`;
+    if (books) showBatchAction($('#summary'),rows,bookNotes);
     const box=$('#rows');
     box.className=(books&&mode==='grid'&&rows.length)?'grid':'';
     if (!rows.length) box.innerHTML=data.length
@@ -198,6 +199,81 @@ function library(books) {
   $('#more').onclick=()=>{limit+=48;update();};
   update();
 }
+// Use the entire filtered set, not the current page of 48 cards.
+function showBatchAction(summary,rows,bookNotes) {
+  const excluded=rows.filter(b=>b.public!==true&&b.source!=='weread');
+  if (!excluded.length) return;
+  const available=excluded.filter(b=>!b.wereadSync?.sourcePrivate);
+  const privateCount=excluded.length-available.length;
+  const button=document.createElement('button');
+  button.className='link';
+  button.id='batch-include';
+  button.textContent=available.length?`批量加入发布（${available.length} 本）`:'微信私密书请逐本编辑';
+  button.disabled=!available.length;
+  button.onclick=()=>includeBooks(available,privateCount,bookNotes);
+  summary.append(button);
+}
+
+function includeBooks(books,privateCount,bookNotes) {
+  const paperCount=books.filter(b=>b.medium==='paper').length;
+  const list=books.map((b,i)=>{
+    const notes=(bookNotes.get(b.id)||[]).filter(n=>n.source!=='weread').length;
+    const copies=(b.wereadNotes||[]).filter(n=>b.wereadSharing?.[n.kind==='highlight'?'highlights':'thoughts']).length;
+    const fields=join([b.location?'藏本位置':'',notes?`馆内笔记 ${notes} 条`:'',
+      copies?`微信笔记 ${copies} 条`:'',b.readingStats&&b.wereadSharing?.stats?'单书统计':'',
+      b.review||b.wereadReview||b.wereadRatingInfo?'评价':'']);
+    return `<label class="batch-book">
+      <input type="checkbox" data-include="${i}">
+      <span><strong>${esc(b.title)}</strong>
+        <small>${join([media[b.medium],b.author,b.publisher,b.publishedDate,b.isbn])}</small>
+        ${fields?`<small class="warning">随书公开 · ${fields}</small>`:''}
+      </span>
+    </label>`;
+  }).join('');
+  const d=formDialog('批量加入下次发布',`
+    <p class="batch-help">这里列出当前筛选结果中还未加入发布的书，包含尚未加载的书目。勾选后先预览，确认发布后读者才能看到。</p>
+    ${privateCount?`<p class="warning">已跳过 ${privateCount} 本微信私密书。如需公开，请逐本编辑。</p>`:''}
+    <div class="batch-options">
+      <label class="check"><input type="checkbox" data-all-books>全选这 ${books.length} 本</label>
+      ${paperCount&&paperCount<books.length?`<button type="button" class="link" data-paper>只选纸书（${paperCount} 本）</button>`:''}
+    </div>
+    ${list}`,'加入并预览',async()=>{
+      const ids=selected().map(b=>b.id);
+      if (!ids.length||ids.length>5000) throw Error('请一次选择 1 至 5000 本。');
+      const {added,skipped}=await api('/api/books/include',{ids});
+      const message=`已将 ${added} 本书加入下次发布${skipped?`，跳过 ${skipped} 本`:''}。`;
+      try { await refresh(); }
+      catch {
+        notify(message+'请刷新后到「发布」核对，当前未提交发布。');
+        return;
+      }
+      notify(message+(added?'请核对完整预览后确认发布。':'书目或公开设置已变动，请重新核对。'));
+      if (added) location.hash='publish';
+    },{side:'<small data-include-count role="status"></small>'});
+  d.classList.add('batch-dialog');
+  const boxes=all('[data-include]',d);
+  const toggle=$('[data-all-books]',d);
+  const submit=$('[type=submit]',d);
+  const selected=()=>boxes.filter(el=>el.checked).map(el=>books[el.dataset.include]);
+  function count() {
+    const n=selected().length;
+    toggle.checked=n===boxes.length;
+    toggle.indeterminate=n>0&&!toggle.checked;
+    submit.disabled=!n||n>5000;
+    $('[data-include-count]',d).textContent=n>5000?'单次最多 5000 本，请缩小筛选范围':`已选 ${n} 本`;
+  }
+  d.onchange=e=>{
+    if (e.target===toggle) for (const el of boxes) el.checked=toggle.checked;
+    count();
+  };
+  const paper=$('[data-paper]',d);
+  if (paper) paper.onclick=()=>{
+    for (const el of boxes) el.checked=books[el.dataset.include].medium==='paper';
+    count();
+  };
+  count();
+}
+
 function bookCover(b) {
   const cover=coverPreview(b.coverUrl);
   const image=cover?`<img alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" data-src="${esc(cover)}">`:'';

@@ -843,6 +843,24 @@ async function insert(db, books, notes2, restore = false, {preview=false, full=f
   return { added, skipped: books.length + notes2.length - added };
 }
 __name(insert, "insert");
+async function includeBooks(db, body) {
+  const ids = body?.ids;
+  if (!Array.isArray(ids) || ids.length < 1 || ids.length > 5000 || Object.keys(body).length !== 1 ||
+      ids.some(id => typeof id !== "string" || !/^[a-z0-9][a-z0-9_-]{0,99}$/i.test(id)) || new Set(ids).size !== ids.length)
+    fail("请选择 1 至 5000 本不同的藏书。");
+  // Only a JSON boolean true enters a snapshot. Guard privacy at write time and
+  // keep concurrent changes to the other fields, including synced annotations.
+  const result = await db.prepare(`UPDATE books
+    SET payload=json_set(payload, '$.public', json('true'), '$.updatedAt', ?)
+    WHERE id IN (SELECT value FROM json_each(?))
+      AND json_type(payload)='object'
+      AND json_type(payload,'$.public') IS NOT 'true'
+      AND json_extract(payload,'$.source') IS NOT 'weread'
+      AND coalesce(json_extract(payload,'$.wereadSync.sourcePrivate'),0)=0`)
+    .bind(new Date().toISOString(), JSON.stringify(ids)).run();
+  const added = result.meta.changes;
+  return {added, skipped:ids.length-added};
+}
 async function change(db, table, id2, body, method) {
   const prev = await db.prepare("SELECT payload FROM " + table + " WHERE id=?").bind(id2).first();
   if (!prev) fail("\u8BB0\u5F55\u4E0D\u5B58\u5728\u3002", 404);
@@ -2913,6 +2931,7 @@ async function handle(req, env) {
   if (method === "POST") {
     const body = await parse(req, path.startsWith("/api/restore") ? 20 * 1024 * 1024 : path === "/api/recognize" ? 28e5 : 4e6);
     if (path === "/api/books") return json(await insert(env.DB, body.books, []));
+    if (path === "/api/books/include") return json(await includeBooks(env.DB, body));
     if (path === "/api/notes") return json(await insert(env.DB, [], body.notes));
     if (path === "/api/releases") return json(await release(env, body));
     if (path === "/api/rollback") return json(await release(env, body, true));

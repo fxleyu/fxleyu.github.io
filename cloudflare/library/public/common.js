@@ -162,5 +162,6 @@ export async function addRows(path, rows) {
       throw e;
     }
   }
-  await saved(`已新增 ${added} 条${skipped ? '，跳过重复 '+skipped+' 条' : ''}`);
+  const hint=path==='books'&&added&&rows.some(b=>b.public===true)?'。请到「发布」核对并确认，公开书架才会更新。':'';
+  await saved(`已新增 ${added} 条${skipped ? '，跳过重复 '+skipped+' 条' : ''}${hint}`);
 }

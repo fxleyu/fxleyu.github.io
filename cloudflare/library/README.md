@@ -10,6 +10,15 @@
 
 入口文件来自线上已部署的 JavaScript 包。管理端的发布提示已合入静态脚本，修改时直接编辑 `public/`。快照服务内含 jose，授权见 [LICENSE.jose.md](LICENSE.jose.md)。Jekyll 排除了整个 `cloudflare/` 目录。仓库本身公开，切勿提交真实密钥、Cookie、导出的备份或私库数据。
 
+## 批量把藏书加入发布
+
+手动新增和拍照录入的新书默认勾选「列入下次公开发布」，可在入库前关闭。编辑已有书、补资料、更新进度和恢复备份都保留原有公开选择。**加入发布只改变馆内设置，仍需馆主核对预览并提交。**
+
+1. 打开[我的藏书](https://fxleyu-library-admin.fxleyu.workers.dev/#books)，可先按分类、阅读状态或关键词筛选，或在「全部公开设置」中选「下次发布不包含」。
+2. 点击搜索栏下的「批量加入发布」。可逐本勾选或全选当前筛选结果，包含尚未加载的书目。若有多种载体，可点「只选纸书」。已经列入发布的书不重复添加，已知的微信私密书需要逐本编辑。
+3. 点击「加入并预览」。仅更新所选书的公开开关，保留微信内容分享设置。请核对本次完整书架，注意藏本位置、评价、关联笔记和启用分享的微信内容。选错时，到藏书编辑中取消勾选即可。
+4. 在[发布](https://fxleyu-library-admin.fxleyu.workers.dev/#publish)页确认后提交。显示「已提交 · 等待上线」时无需再次提交，待 Pages 更新后刷新上线状态。
+
 ## 查书与补齐评分
 
 - 在[我的藏书](https://fxleyu-library-admin.fxleyu.workers.dev/#books)点「手动录入」，用书名、ISBN 或豆瓣链接查书，选好版本再补资料。自动查找优先查询微信读书和豆瓣，也可指定来源或只在馆内匹配。微信读书评分和豆瓣评分分开显示。参见微信读书 Skill 的[搜索](https://github.com/Tencent/WeChatReading/blob/main/skills/search.md)和[图书详情](https://github.com/Tencent/WeChatReading/blob/main/skills/book.md)。

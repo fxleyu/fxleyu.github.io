@@ -77,6 +77,16 @@ footer.wrap {border-top:1px solid var(--line);justify-content:space-between;padd
 .sync-hint {display:block;margin:14px 0 0}
 .toolbar select,.options select {font-size:15px}
 #summary {border-bottom:1px solid var(--line);padding:18px 0 12px}
+#summary:has(#batch-include) {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 10px;padding:8px 0}
+#batch-include:disabled {color:var(--muted);opacity:1}
+.batch-help {margin:0 0 8px;color:var(--muted);font-size:15px}
+.batch-options {display:flex;align-items:center;flex-wrap:wrap;gap:0 14px;justify-content:space-between;border-bottom:1px solid var(--line)}
+.batch-book {display:flex;gap:12px;align-items:flex-start;padding:14px 8px;border-bottom:1px solid var(--line);cursor:pointer}
+.batch-book input {margin-top:4px;flex:none}
+.batch-book:has(input:checked) {background:var(--tint)}
+.batch-book span {min-width:0}
+.batch-dialog .bar {flex-wrap:wrap}
+.batch-dialog [data-include-count] {margin:0;color:var(--blue);font-weight:600}
 #summary:has(#toggle-notes) {display:flex;align-items:center;justify-content:space-between;padding:6px 0}
 .note-book {border-bottom:1px solid var(--line)}
 .note-heading {display:flex;align-items:center;gap:22px;padding:18px 0}
