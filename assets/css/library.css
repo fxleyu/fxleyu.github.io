@@ -1,4 +1,15 @@
 /* The public library shares the archive grid, responsive sidebar and reading fonts. */
+.bookshelf .shelf-admin {
+  display: inline-flex;
+  align-items: center;
+  align-self: center;
+  gap: 6px;
+  margin-left: auto;
+  min-height: 44px;
+  font-size: .9375rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
 .bookshelf .shelf-origin,
 .bookshelf .shelf-foot,
 .bookshelf #shelf-warning {
@@ -9,12 +20,14 @@
 .bookshelf .shelf-origin {
   margin: 24px 10px 0;
 }
+.bookshelf .shelf-admin,
 .bookshelf .shelf-origin a,
 .bookshelf .shelf-article,
 .bookshelf .shelf-foot a,
 .book-page .book-profile a {
   color: var(--accent);
 }
+.bookshelf .shelf-admin:hover,
 .bookshelf .shelf-origin a:hover,
 .bookshelf .shelf-article:hover,
 .bookshelf .shelf-foot a:hover,
@@ -384,6 +397,10 @@
   .book-page h1 { font-size: 2rem; }
   .book-page .interior-back { margin: 12px 0 16px; }
   .book-page dl { gap: 12px 15px; }
+}
+@media (max-width: 420px) {
+  .bookshelf .interior-heading { column-gap: 8px; }
+  .bookshelf .archive-range { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   .bookshelf .book-jacket { transition: none; }
