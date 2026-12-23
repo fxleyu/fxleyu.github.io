@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {collectNotebooks, formatWeReadNotes} from './public/reading.js';
+import {collectNotebooks, formatWeReadNotes, libraryNotes} from './public/reading.js';
 
 const note={
   kind:'highlight', chapter:'第一章', quote:'摘录第一行\n摘录第二行', content:'',
@@ -13,6 +13,31 @@ const book={
   notes:[note,{kind:'thought',chapter:'第一章',quote:'引用',content:'我的想法'},
     {kind:'thought',chapter:'第二章',content:'另一段想法'}, {kind:'thought',star:0}]
 };
+
+test('the notes tab includes private and unshared WeRead annotations linked to their local books',()=>{
+  const notes=[{id:'manual',kind:'note',content:'馆内笔记',bookId:'a',source:'manual'}];
+  const line={key:'line',kind:'highlight',chapter:'序言',quote:'划线内容',content:'',createdAt:note.createdAt};
+  const idea={key:'idea',kind:'thought',chapter:'第二章',quote:'',content:'个人想法',createdAt:''};
+  const books=[
+    {id:'a',externalId:'remote-a',source:'weread-shelf',public:false,wereadNotes:[line]},
+    {id:'b',externalId:'remote-b',source:'weread-shelf',public:true,wereadSharing:{thoughts:false},wereadNotes:[idea]}
+  ];
+  const original=structuredClone({books,notes});
+  const expected=[notes[0],{...line,bookId:'a',source:'weread-shelf'},{...idea,bookId:'b',source:'weread-shelf'}];
+  const rows=libraryNotes(books,notes);
+  assert.deepEqual(rows,expected);
+  assert.deepEqual(libraryNotes(books,notes),rows);
+  assert.deepEqual({books,notes},original);
+});
+
+test('legacy imports, reading statistics, book reviews and unrelated records add no notes',()=>{
+  const books=[
+    {id:'legacy',source:'weread-shelf',readingStats:{progress:35},wereadReview:'整书评价'},
+    {id:'empty',source:'weread-shelf',wereadNotes:[]},
+    {id:'other',source:'manual',wereadNotes:[note]}
+  ];
+  assert.deepEqual(libraryNotes(books,[]),[]);
+});
 
 test('Markdown preserves the reading order, chapters, quotations, dates and rating-only reviews',()=>{
   const md=formatWeReadNotes([book,{title:'另一本书',bookmarkCount:1,notes:[]}],'markdown');

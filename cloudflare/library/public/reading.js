@@ -3,6 +3,20 @@ import { $, all, esc, join, area, field, select, bookPicker, formDialog, kinds, 
 
 const parseTags = text=>[...new Set(text.split(/[,，、\s]+/).filter(Boolean))];
 
+// Book-owned copies are listed alongside standalone notes. Keep them out of
+// state.notes so editing, backup and publication still use the original owner.
+export function libraryNotes(books, notes) {
+  const result=notes.slice();
+  for (const book of books) {
+    if (book.source!=='weread-shelf') continue;
+    for (const note of book.wereadNotes||[]) {
+      if (note.kind==='highlight'||note.kind==='thought')
+        result.push({...note,source:'weread-shelf',bookId:book.id});
+    }
+  }
+  return result;
+}
+
 export function editNote(note = {}) {
   const path = '/api/notes/'+encodeURIComponent(note.id);
   const d = formDialog(note.id?'编辑笔记':'新建笔记',`

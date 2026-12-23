@@ -73,6 +73,8 @@ footer.wrap {border-top:1px solid var(--line);justify-content:space-between;padd
 .aside-note p {margin-top:0}
 .toolbar {display:grid;grid-template-columns:minmax(0,1fr) auto auto}
 .toolbar:has(input:only-child) {grid-template-columns:1fr}
+.toolbar:has(#note-source) {grid-template-columns:minmax(0,1fr) auto}
+.sync-hint {display:block;margin:14px 0 0}
 .toolbar select,.options select {font-size:15px}
 #summary {border-bottom:1px solid var(--line);padding:18px 0 12px}
 .empty {text-align:center;padding:clamp(40px,8vh,100px) 0}
@@ -191,6 +193,7 @@ dialog .error {margin:0 24px 18px}
 .reading-copies summary {font-size:16px}
 .reading-copies>div {max-height:45vh;overflow:auto;scroll-padding:8px}
 .reading-copies .note {padding:10px 0}
+.reading-copies .note:focus {background:var(--tint);outline-offset:-2px}
 .remove-copy {color:var(--red);cursor:pointer}
 .remove-copy input {accent-color:var(--red)}
 .shelf-tools select {min-width:110px}
@@ -227,6 +230,7 @@ dialog .error {margin:0 24px 18px}
   .options {grid-template-columns:1fr 1fr;gap:10px;margin-top:12px;padding-top:0;border:0}
   .toolbar {gap:10px;margin-top:10px;grid-template-columns:1fr auto}
   .toolbar input {grid-column:1/-1}
+  #note-source {grid-column:1/-1}
   .toolbar select,.options select {font-size:16px}
   .book {gap:0 10px}
   .open {gap:12px}

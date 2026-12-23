@@ -1,11 +1,11 @@
 import { $, all, esc, join, state, statuses, media, kinds, sourceNames, safeLink, day, bindTask,
   matches, notify, api, refresh, saved, formDialog } from './common.js';
 import { editBook, openPhoto, coverPreview } from './books.js';
-import { editNote, importNotes, weread, backup, readingInfo, importShelf } from './reading.js';
+import { editNote, importNotes, libraryNotes, weread, backup, readingInfo, importShelf } from './reading.js';
 
 const main=$('#main');
 const tabs={books:'我的藏书', notes:'阅读笔记', weread:'微信读书', backup:'数据备份', publish:'发布书架'};
-let tab, q, filter, category, visibility, limit, sort='recent', mode='list';
+let tab, q, filter, category, visibility, noteSource, limit, sort='recent', mode='list';
 const camera=`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
   <path d="M2 8a2 2 0 0 1 2-2h3l2-3h6l2 3h3a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2Z"/>
   <circle cx="12" cy="13" r="4"/></svg>`;
@@ -15,7 +15,7 @@ function render() {
   const next=Object.hasOwn(tabs,key)?key:'books';
   const statsMode=next===tab && next==='weread' ? $('#stats-mode',main)?.value : undefined;
   if (next!==tab) {
-    q='';filter='';category='';visibility='';limit=48;tab=next;
+    q='';filter='';category='';visibility='';noteSource='';limit=48;tab=next;
     window.scrollTo(0,0);
   }
   document.title=tabs[tab]+' · 个人图书馆 | FXLEYU';
@@ -43,7 +43,11 @@ function library(books) {
     $('#import').onclick=importNotes;
     $('#new-note').onclick=()=>editNote();
   }
-  const data=books?state.books:state.notes;
+  const data=books?state.books:libraryNotes(state.books,state.notes);
+  const hasCopies=!books&&data.length>state.notes.length;
+  if (!hasCopies) noteSource='';
+  const pending=books?0:state.books.filter(b=>b.source==='weread-shelf'&&
+    !b.externalId?.startsWith('album:')&&!Array.isArray(b.wereadNotes)).length;
   const labels=books?statuses:kinds;
   const categories=[...new Set(state.books.map(b=>b.category).filter(Boolean))];
   if (!categories.includes(category)) category='';
@@ -52,7 +56,7 @@ function library(books) {
     !['paused','unknown'].includes(key)||key===filter||data.some(row=>predicate(row,key)));
   const catalog=new Map(state.books.map(b=>[b.id,b]));
   const bookNotes=new Map();
-  for (const n of state.notes) {
+  if (books) for (const n of state.notes) {
     if (!bookNotes.has(n.bookId)) bookNotes.set(n.bookId,[]);
     bookNotes.get(n.bookId).push(n);
   }
@@ -65,21 +69,25 @@ function library(books) {
         ${categories.map(c=>`<option ${c===category?'selected':''}>${esc(c)}</option>`).join('')}</select>
       <select aria-label="公开范围" id="visibility"><option value="">全部范围</option><option value="own">仅自己可见</option><option value="share">列入下次发布</option></select></div>
       <div class="aside-note"><p>${state.books.filter(b=>b.public).length} 本列入下次发布</p><a href="#publish">预览公开书架 →</a></div>`:
-      '<p class="aside-note">馆内关联笔记随书公开。请在<a href="#books">我的藏书</a>编辑微信读书的分享设置或删除馆内副本，在<a href="#weread">微信读书</a>查看和导出原始笔记。</p>'}
+      '<p class="aside-note">这里汇总馆内笔记和已同步的微信读书划线、章节想法。可按书管理微信笔记的公开范围，或前往<a href="#weread">微信读书</a>导出原始笔记。</p>'}
     </aside>
     <section>
       <div class="toolbar">
-        <input type="search" aria-label="搜索" placeholder="${books?'搜索书名、作者、ISBN、位置、评价或笔记':'搜索正文、书摘、章节或标签'}" value="${esc(q)}">
+        <input type="search" aria-label="搜索" placeholder="${books?'搜索书名、作者、ISBN、位置、评价或笔记':'搜索书名、正文、书摘、章节或标签'}" value="${esc(q)}">
+        ${hasCopies?`<select id="note-source" aria-label="笔记来源"><option value="">全部来源</option>
+          <option value="local">馆内笔记</option><option value="weread">微信读书</option></select>`:''}
         ${books?`<select id="sort" aria-label="排序"><option value="recent">最近收录</option><option value="rating">豆瓣评分</option><option value="title">按书名</option></select>
         <button id="mode">${mode==='list'?'网格':'列表'}</button>`:''}
-      </div><div id="summary" aria-live="polite"></div><div id="rows"></div>
+      </div>
+      ${pending?`<small class="sync-hint">${pending} 本微信读书藏书尚未同步笔记。请在<a href="#weread">微信读书 → 读取书架</a>重新勾选这些书，点击「导入或更新」。</small>`:''}
+      <div id="summary" aria-live="polite"></div><div id="rows"></div>
       <button id="more" hidden>加载更多</button>
     </section></div>`);
 
   const noteFields=n=>[n.title,n.content,n.quote,n.chapter,...(n.tags||[])];
   function update() {
-    const rows=data.filter(item=>{
-      if (!predicate(item,filter)) return false;
+    const matchesSearch=data.filter(item=>{
+      if (!books&&noteSource&&(noteSource==='weread')!==(item.source==='weread-shelf')) return false;
       if (books&&category&&category!==item.category) return false;
       if (books&&visibility&&(visibility==='share')!==Boolean(item.public)) return false;
       if (!q) return true;
@@ -88,6 +96,10 @@ function library(books) {
         item.review,item.wereadRatingInfo,item.wereadReview,...(item.wereadNotes||[]).flatMap(noteFields),
         ...(bookNotes.get(item.id)||[]).flatMap(noteFields)],q);
     });
+    if (!books) for (const button of all('[data-filter]',main)) {
+      $('span',button).textContent=matchesSearch.filter(n=>predicate(n,button.dataset.filter)).length;
+    }
+    const rows=filter?matchesSearch.filter(item=>predicate(item,filter)):matchesSearch;
     if (!books||sort==='recent') rows.sort((a,b)=>a.source==='history'?(b.source==='history'?0:1):b.source==='history'?-1:(b.createdAt||'').localeCompare(a.createdAt||''));
     if (books&&sort==='rating') rows.sort((a,b)=>(b.doubanRating??-1)-(a.doubanRating??-1));
     if (books&&sort==='title') rows.sort((a,b)=>a.title.localeCompare(b.title,'zh-CN'));
@@ -98,13 +110,17 @@ function library(books) {
       ?rows.slice(0,limit).map((item,i)=>books?bookCard(item,i):noteCard(item,i,catalog)).join('')
       :data.length?'<div class="empty"><h2>没有匹配项</h2><button id="clear">重置筛选</button></div>'
       :empty(books);
-    if ($('#clear')) $('#clear').onclick=()=>{q=category=filter=visibility='';render();};
+    if ($('#clear')) $('#clear').onclick=()=>{q=category=filter=visibility=noteSource='';render();};
     if ($('#start')) $('#start').onclick=()=>books?editBook():editNote();
     for (const img of all('.cover img',box)) {
       img.onerror=()=>img.remove();
       img.src=img.dataset.src;
     }
     for (const b of all('[data-edit]',box)) b.onclick=()=>books?editBook(rows[b.dataset.edit]):editNote(rows[b.dataset.edit]);
+    for (const b of all('[data-manage-copy]',box)) b.onclick=()=>{
+      const note=rows[b.dataset.manageCopy];
+      editBook(catalog.get(note.bookId),null,{noteKey:note.key});
+    };
     for (const b of all('[data-add-note]',box)) b.onclick=()=>editNote({bookId:rows[b.dataset.addNote].id});
     for (const b of all('[data-progress]',box)) {
       const id=rows[b.dataset.progress].externalId;
@@ -118,6 +134,10 @@ function library(books) {
     update();
   };
   $('input[type=search]',main).oninput=e=>{q=e.target.value;limit=48;update();};
+  if (hasCopies) {
+    $('#note-source').value=noteSource;
+    $('#note-source').onchange=e=>{noteSource=e.target.value;limit=48;update();};
+  }
   if (books) {
     $('#visibility').value=visibility;
     $('#visibility').onchange=e=>{visibility=e.target.value;limit=48;update();};
@@ -156,12 +176,16 @@ function bookCard(b,i) {
 }
 function noteCard(n,i,catalog) {
   const url=safeLink(n.sourceUrl,true);
-  const title=catalog.get(n.bookId)?.title;
+  const book=catalog.get(n.bookId), title=book?.title;
+  const synced=n.source==='weread-shelf';
+  const visible=book?.public&&book.wereadSharing?.[n.kind==='highlight'?'highlights':'thoughts'];
   return `<article class="note"><div class="split">
     <h2>${esc(n.title||title||kinds[n.kind]||'笔记')}</h2>
-    <button class="link" data-edit="${i}">编辑</button></div>
-    <small>${join([n.title!==title?title:'',n.chapter,kinds[n.kind],sourceNames[n.source],day(n.createdAt)])}</small>
-    ${n.quote?`<blockquote>${esc(n.quote)}</blockquote>`:''}<p class="prose">${esc(n.content)}</p>
+    ${synced?`<button class="link" data-manage-copy="${i}">管理微信笔记</button>`:
+      `<button class="link" data-edit="${i}">编辑</button>`}</div>
+    <small>${join([n.title&&n.title!==title?title:'',n.chapter,kinds[n.kind],sourceNames[n.source],day(n.createdAt),
+      synced?(visible?'列入下次发布':'仅自己可见'):''])}</small>
+    ${n.quote?`<blockquote>${esc(n.quote)}</blockquote>`:''}${n.content?`<p class="prose">${esc(n.content)}</p>`:''}
     <div class="split"><small>${(n.tags||[]).map(t=>'#'+esc(t)).join('　')}</small>
     ${url?`<a href="${esc(url)}" target="_blank" rel="noreferrer">查看原文 ↗</a>`:''}</div></article>`;
 }

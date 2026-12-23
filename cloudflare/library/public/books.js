@@ -351,6 +351,15 @@ export function editBook(book = {}, replace, options = {}) {
   showImage(d,options.image);
   if (editing) bindDelete(d,path,`确定从馆内删除《${book.title}》？公开书目还需重新发布才能撤下。`);
   if (privateOnly) return;
+  if (options.noteKey) {
+    const row=all('[data-remove-note]',d).find(el=>el.dataset.removeNote===options.noteKey)?.closest('.note');
+    if (row) {
+      row.closest('details').open=true;
+      row.tabIndex=-1;
+      row.focus({preventScroll:true});
+      row.scrollIntoView({block:'center'});
+    }
+  }
   for (const el of all('[data-share]',d)) el.onchange=()=>{el.dataset.changed='1';};
   const removeStats=$('[data-remove-stats]',d);
   if (removeStats) {
