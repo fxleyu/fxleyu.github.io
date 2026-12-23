@@ -40,13 +40,13 @@ description: 风雪乐雨的公开书架，浏览藏书、阅读状态、豆瓣�
                     {% endfor %}
                 </noscript>
             </div>
-            <p class="shelf-origin">初始书目与状态取自 2019 年<br><a href="{{ '/2019/07/11/the-private-library/' | relative_url }}">《我的私人图书馆》</a></p>
+            <p class="shelf-origin">最初的藏书记录见 2019 年<br><a href="{{ '/2019/07/11/the-private-library/' | relative_url }}">《我的私人图书馆》</a></p>
         </aside>
         <section class="apple-library-main" aria-label="公开书架">
             <div class="shelf-tools" data-controls hidden>
                 <label class="shelf-search">
                     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.8" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.2"/><path d="m16 16 5 5"/></svg>
-                    <input id="shelf-query" type="search" autocomplete="off" aria-label="搜索书名、作者、ISBN、简介和文章" placeholder="搜索书名、作者、ISBN">
+                    <input id="shelf-query" type="search" autocomplete="off" aria-label="搜索书名、作者、ISBN、简介、文章、位置和笔记" placeholder="搜索书名、作者、ISBN、位置或笔记">
                 </label>
                 <label class="shelf-sort">
                     <span class="interior-sr-only">排序</span>
@@ -80,7 +80,7 @@ description: 风雪乐雨的公开书架，浏览藏书、阅读状态、豆瓣�
                         <div class="shelf-info">
                             <h2>{{ book.title | escape }}</h2>
                             <p>{% if book.author != '' %}{{ book.author | escape }}{% else %}{{ entry.category | escape }}{% endif %}</p>
-                            <p class="shelf-meta">{% if book.doubanRating != nil %}<span title="豆瓣评分核对日期 {{ book.ratingUpdatedAt | slice: 0, 10 | escape }}">豆瓣 {{ entry.rating | escape }}</span>{% else %}暂无评分{% endif %}<i aria-hidden="true">·</i>{{ entry.status }}</p>
+                            <p class="shelf-meta">{% if book.doubanRating != nil %}<span title="豆瓣评分核对日期 {{ book.ratingUpdatedAt | slice: 0, 10 | escape }}">豆瓣 {{ entry.rating | escape }}</span>{% else %}暂无评分{% endif %}<i aria-hidden="true">·</i>{{ entry.status | escape }}</p>
                             {% if book.publisher != '' or book.isbn != '' %}<p class="shelf-edition">{{ book.publisher | escape }} {% if book.isbn != '' %}ISBN {{ book.isbn | escape }}{% endif %}</p>{% endif %}
                         </div>
                     </a>
@@ -92,7 +92,7 @@ description: 风雪乐雨的公开书架，浏览藏书、阅读状态、豆瓣�
         </section>
     </div>
     <footer class="shelf-foot">
-        <span>示意书封由本站绘制或排版。豆瓣评分来自网页快照，可能与实时分数不同。</span>
+        <span>未提供封面时，本站会生成示意书封。豆瓣评分以图书详情页标注的核对日期为准。</span>
         <a href="#main-content">回到顶部 ↑</a>
     </footer>
 </div>

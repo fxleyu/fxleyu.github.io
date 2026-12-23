@@ -7,8 +7,13 @@ module FXLEYU
 
     FIELDS = %w[slug title author publisher publishedDate isbn category status description
                 coverUrl doubanUrl doubanRating ratingUpdatedAt review articleUrl].freeze
-    STATUS = { "reading" => "在读", "unread" => "未读", "finished" => "已读",
-               "paused" => "挂起", "unknown" => "未确认" }.freeze
+    EXTENDED_FIELDS = (FIELDS + %w[medium location notes]).freeze
+    MEDIA = { "paper" => "纸书", "ebook" => "电子书", "audio" => "有声书" }.freeze
+    NOTE_FIELDS = %w[title chapter kind content quote tags].freeze
+    NOTE_KINDS = { "note" => "笔记", "highlight" => "摘录", "thought" => "想法" }.freeze
+    STATUS = { "reading" => "在读", "unread" => "想读", "finished" => "已读",
+               "paused" => "暂停", "unknown" => "未标记" }.freeze
+    LEGACY_STATUS = STATUS.merge("paused" => "挂起", "unknown" => "未确认").freeze
 
     def generate(site)
       snapshot = site.data.fetch("library")
@@ -18,21 +23,18 @@ module FXLEYU
 
       posts = site.posts.docs.to_h { |post| [post.url, post.data["title"]] }
       entries = {}
-      unread_labels = []
+      labels = STATUS.transform_values { [] }
       snapshot["books"].each do |book|
         check_book(book)
         slug = book["slug"]
         ensure_valid(!entries.key?(slug), "duplicate slug")
         article = book["articleUrl"].delete_prefix("https://fxleyu.github.io")
         seed = slug.bytes.reduce(0) { |sum, byte| (sum * 31 + byte) % 65521 }
-        # The old public inventory recorded unread books without asserting intent to read.
-        label = STATUS.fetch(book["status"])
-        if book["status"] == "unread"
-          label = slug.match?(/\Adouban-\d+\z/) ? "未读" : "想读"
-          unread_labels << label
-        end
+        label = status_label(book)
+        labels[book["status"]] << label
         entries[slug] = {
           "status" => label,
+          "medium" => MEDIA[book["medium"]],
           "rating" => book["doubanRating"].nil? ? nil : format("%.1f", book["doubanRating"]),
           "category" => book["category"].empty? ? "未分类" : book["category"],
           "article" => article, "articleTitle" => posts[article] || "站内文章",
@@ -46,25 +48,51 @@ module FXLEYU
         site.pages << page
       end
       site.data["shelf"] = {
-        "entries" => entries, "statuses" => STATUS.merge("unread" => unread_labels.uniq.join(" / ")),
+        "entries" => entries, "statuses" => labels.transform_values { |values| values.uniq.join(" / ") },
+        "note_kinds" => NOTE_KINDS,
         "categories" => entries.values.map { |entry| entry["category"] }.uniq
       }
     end
 
     private
 
+    def status_label(book)
+      return STATUS.fetch(book["status"]) if book.key?("medium")
+
+      # The original 2019 inventory did not assert intent to read.
+      return "未读" if book["status"] == "unread" && book["slug"].match?(/\Adouban-\d+\z/)
+
+      LEGACY_STATUS.fetch(book["status"])
+    end
+
     def ensure_valid(ok, field)
       raise Jekyll::Errors::FatalException, "Invalid public library #{field}" unless ok
     end
 
+    def check_note(note)
+      ensure_valid(note.is_a?(Hash) && note.keys.sort == NOTE_FIELDS.sort, "note fields")
+      ensure_valid((NOTE_FIELDS - ["tags"]).all? { |key| note[key].is_a?(String) }, "note field type")
+      ensure_valid(NOTE_KINDS.key?(note["kind"]), "note kind")
+      ensure_valid(note["tags"].is_a?(Array) && note["tags"].all?(String), "note tags")
+    end
+
     def check_book(book)
-      ensure_valid(book.is_a?(Hash) && book.keys.sort == FIELDS.sort, "field list")
+      ensure_valid(book.is_a?(Hash), "book")
+      extended = book.key?("medium")
+      ensure_valid(book.keys.sort == (extended ? EXTENDED_FIELDS : FIELDS).sort, "field list")
       ensure_valid((FIELDS - ["doubanRating"]).all? { |key| book[key].is_a?(String) }, "field type")
+      if extended
+        ensure_valid(MEDIA.key?(book["medium"]) && book["location"].is_a?(String), "medium or location")
+        ensure_valid(book["notes"].is_a?(Array), "notes")
+        book["notes"].each { |note| check_note(note) }
+      end
       ensure_valid(!book["title"].strip.empty? && STATUS.key?(book["status"]), "title or status")
       ensure_valid(book["slug"].match?(/\A[a-zA-Z0-9][a-zA-Z0-9_-]*\z/), "slug")
       ensure_valid(book["articleUrl"].empty? || book["articleUrl"].match?(%r{\A(?:https://fxleyu\.github\.io)?/(?!/)[^\s\\?#]*\z}), "article link")
-      ensure_valid(book["coverUrl"].empty? ||
-                   book["coverUrl"].match?(%r{\A/(?:img/library/[\w-]+\.(?:svg|png|webp|jpe?g)|library/covers/[\w-]+\.(?:png|webp|jpe?g))\z}i), "cover link")
+      cover = book["coverUrl"]
+      ensure_valid(cover.empty? || cover.match?(%r{\A/img/library/[\w-]+\.(?:svg|png|webp|jpe?g)\z}i) ||
+                   cover.match?(%r{\A/library/covers/[a-f0-9]{64}\.(?:png|webp|jpg)\z}) ||
+                   (!extended && cover.match?(%r{\A/library/covers/[\w-]+\.(?:png|webp|jpe?g)\z}i)), "cover link")
       ensure_valid(book["doubanUrl"].empty? || book["doubanUrl"].match?(%r{\Ahttps://book\.douban\.com/subject/\d+/?\z}), "Douban link")
       score = book["doubanRating"]
       return if score.nil?

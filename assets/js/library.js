@@ -10,7 +10,9 @@ export function selectBooks(books, { query = '', category = '', status = '', sor
         if (status && book.status !== status) return false;
         if (!terms.length) return true;
         const text = [book.title, book.author, book.category, book.isbn, book.publisher, book.publishedDate,
-            book.description, book.review, book.articleTitle].map(normalize).join('\n');
+            book.description, book.review, book.articleTitle, book.location,
+            ...(book.notes || []).flatMap(note => [note.title, note.chapter, note.content, note.quote, ...note.tags])
+        ].map(normalize).join('\n');
         return terms.every(term => text.includes(term));
     });
     if (sort === 'rating') {

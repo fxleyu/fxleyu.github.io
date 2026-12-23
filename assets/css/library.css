@@ -188,7 +188,7 @@
   height: auto;
   display: block;
   aspect-ratio: 5 / 7;
-  object-fit: cover;
+  object-fit: contain;
   border-radius: 2px 5px 5px 2px;
   box-shadow: 0 1px 2px #2027351a, 1px 5px 10px #20273516;
   transition: box-shadow .2s;
@@ -314,6 +314,37 @@
 .book-page .book-text {
   line-height: 1.9;
   white-space: pre-wrap;
+}
+.book-page .book-note {
+  padding: 20px 0;
+  border-top: 1px solid var(--line);
+}
+.book-page .book-note-meta,
+.book-page .book-note-tags {
+  color: var(--muted);
+  font-size: .875rem;
+  line-height: 1.6;
+  margin: 0;
+}
+.book-page .book-note h3 {
+  margin: 6px 0 0;
+  font-size: 1.125rem;
+  line-height: 1.6;
+}
+.book-page .book-note .book-text {
+  margin: 12px 0 0;
+}
+.book-page .book-note blockquote {
+  padding-left: 16px;
+  border-left: 3px solid var(--accent);
+}
+.book-page .book-note-tags {
+  list-style: none;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin-top: 12px;
 }
 @media (max-width: 1010px) {
   .bookshelf .shelf-results {

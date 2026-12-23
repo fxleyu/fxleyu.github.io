@@ -23,6 +23,13 @@ test('library search combines category, status and literal terms across public f
     assert.deepEqual(select({ status: 'paused', category: '技术' }), []);
 });
 
+test('published locations, note text and tags are searchable alongside legacy records', () => {
+    const annotated = { ...books[0], location: 'A 架', notes: [{
+        title: '摘录', chapter: '第一章', quote: '推理', content: '重读', tags: ['逻辑']
+    }] };
+    assert.deepEqual(selectBooks([...books, annotated], { query: 'Tom A架 第一章 推理 重读 逻辑' }), [annotated]);
+});
+
 test('ordering is stable, keeps different editions and sorts missing scores below zero', () => {
     assert.deepEqual(select({ sort: 'rating' }), ['b', 'd', 'c', 'a']);
     assert.deepEqual(select({ sort: 'title' }), ['c', 'd', 'b', 'a']);

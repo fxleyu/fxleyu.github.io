@@ -90,7 +90,10 @@ npm run check          # 验证构建行为，并核对提交的资源产物是�
 浏览 `/library/` 可按状态和类别筛选公开书目。每个版本都有独立的 `/library/b/<slug>/` 详情，关闭 JavaScript 后仍能浏览全部书目和文章链接。页面在本机匹配搜索词，浏览器后退会保留条件。独立书目索引不修改博客原有的文章搜索。
 
 - 本地构建和 PR 使用 `_data/library.json`。生产构建从已核验的公开快照生成 `/library/catalog.json` 和 `/library/version.json`。书目顺序即默认收录顺序，已发布的 slug 需要保持稳定。不要把私人记录、照片或凭据放在这个仓库中。
-- `_plugins/library.rb` 校验公开字段、链接和唯一标识，生成静态详情页。评分必须同时提供豆瓣图书条目和核对日期，缺失用 `null`。书封可选用本站图片，未提供或不存在时自动生成排版书封。
+- 管理端的「确认发布」会公开所选图书的书目信息、封面、载体、藏本位置和全部关联笔记。位置和笔记也可被搜索。发布前请核对内容。未列入发布的书、未关联的笔记和微信读书在线数据不进入公开快照。
+- GitHub Actions 在 `master` 推送、手动运行或定时检查发现新版本时部署。核对管理端已提交版本与 [线上版本](https://fxleyu.github.io/library/version.json) 可判断同步进度。仓库样本不会随发布改写。
+- 快照服务通过 Actions OIDC 提供已发布的书目和图片。站内书封沿用 `/img/library/`。上传的缩略图和受支持的书封随快照同步到 `/library/covers/<SHA-256>.<jpg|png|webp>`，不提交进仓库。只有未配置可发布书封时才使用排版书封。拉取和构建后均校验文件，缺少快照图片或内容不符会中止部署，线上保留上个版本。
+- `_plugins/library.rb` 校验公开字段、链接和唯一标识，生成静态详情页。评分必须同时提供豆瓣图书条目和核对日期，缺失用 `null`。旧版快照仍保留原有状态文案，新版与馆主端一致。
 - 公共样本来自 [2019 年的藏书记录](/_posts/2019/2019-07-11-the-private-library/2019-07-11-the-private-library.md)。保留原文的“未读”和“挂起”，《软技能》状态未确认。作者、出版信息与评分按书目所链豆瓣条目网页快照整理，日期表示核对日。原文的个人评分不会写入豆瓣分数。《TCP/IP 协议族》的作者另经[清华大学出版社](https://www.tup.com.cn/booksCenter/book_01987001.html)核对。
 - 《好学的 C++》和《Spring 入门经典》的参考版本分别见[图灵图书目录](https://www.ituring.com.cn/html/office/book/%E5%9B%BE%E7%81%B5%E5%9B%BE%E4%B9%A6%E7%9B%AE%E5%BD%95.pdf#page=31)和[天珑书目](https://www.tenlong.com.tw/products/9787302412489?list_name=sp)。两本书尚待确认藏书版次，故将参考 ISBN 留在说明中，避免自动合并。
 - 修改模板后运行 `npm run build` 并检查 `_site/library/`。交互、排序、索引一致性和离线缓存边界由 `npm run check` 覆盖。

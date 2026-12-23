@@ -45,12 +45,12 @@ jobs:
         id: library
         run: node scripts/pull-library.mjs
 
-      - name: Pass verified public catalog to the build
+      - name: Pass the verified public catalog and covers to the build
         if: steps.library.outputs.build == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: public-catalog
-          path: _data/library.json
+          path: ${{ runner.temp }}/library-release/
           overwrite: true
           if-no-files-found: error
           retention-days: 1
@@ -96,15 +96,19 @@ jobs:
       - name: Verify tests and generated assets
         run: npm run check
 
-      - name: Use the verified catalog for this run
+      - name: Restore the verified public catalog and covers at the site root
         if: github.event_name != 'pull_request'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: public-catalog
-          path: _data
+          path: .
 
       - name: Build the site
         run: npm run build
+
+      - name: Verify the published library and cover files before uploading
+        if: github.event_name != 'pull_request'
+        run: node scripts/pull-library.mjs --check-site
 
       - name: Upload Pages artifact
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
