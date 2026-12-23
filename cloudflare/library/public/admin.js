@@ -1,7 +1,7 @@
 import { $, all, esc, join, state, statuses, media, kinds, sourceNames, safeLink, day, bindTask,
   matches, notify, api, refresh, saved, formDialog } from './common.js';
 import { editBook, openPhoto, coverPreview } from './books.js';
-import { editNote, importNotes, weread, backup } from './reading.js';
+import { editNote, importNotes, weread, backup, readingInfo, importShelf } from './reading.js';
 
 const main=$('#main');
 const tabs={books:'我的藏书', notes:'阅读笔记', weread:'微信读书', backup:'数据备份', publish:'发布书架'};
@@ -13,6 +13,7 @@ function render() {
   if (!state.user) return;
   const key=location.hash.slice(1);
   const next=Object.hasOwn(tabs,key)?key:'books';
+  const statsMode=next===tab && next==='weread' ? $('#stats-mode',main)?.value : undefined;
   if (next!==tab) {
     q='';filter='';category='';visibility='';limit=48;tab=next;
     window.scrollTo(0,0);
@@ -27,7 +28,7 @@ function render() {
   main.innerHTML=`<div class="heading"><div><div class="kicker">个人图书馆　/　馆主管理</div>
     <h1>${tabs[tab]}</h1></div><div class="actions"></div></div>`;
   if (tab==='books'||tab==='notes') library(tab==='books');
-  else if (tab==='weread') weread(main);
+  else if (tab==='weread') weread(main,statsMode);
   else if (tab==='backup') backup(main);
   else publish();
 }
@@ -64,7 +65,7 @@ function library(books) {
         ${categories.map(c=>`<option ${c===category?'selected':''}>${esc(c)}</option>`).join('')}</select>
       <select aria-label="公开范围" id="visibility"><option value="">全部范围</option><option value="own">仅自己可见</option><option value="share">列入下次发布</option></select></div>
       <div class="aside-note"><p>${state.books.filter(b=>b.public).length} 本列入下次发布</p><a href="#publish">预览公开书架 →</a></div>`:
-      '<p class="aside-note">所有笔记仅自己可见。</p>'}
+      '<p class="aside-note">关联笔记随书公开。微信读书笔记仅在线查看。</p>'}
     </aside>
     <section>
       <div class="toolbar">
@@ -104,6 +105,10 @@ function library(books) {
     }
     for (const b of all('[data-edit]',box)) b.onclick=()=>books?editBook(rows[b.dataset.edit]):editNote(rows[b.dataset.edit]);
     for (const b of all('[data-add-note]',box)) b.onclick=()=>editNote({bookId:rows[b.dataset.addNote].id});
+    for (const b of all('[data-progress]',box)) {
+      const id=rows[b.dataset.progress].externalId;
+      bindTask(b.closest('.book'),'[data-progress]',()=>importShelf([id],true),'更新中…');
+    }
     $('#more').hidden=limit>=rows.length;
   }
   for (const el of all('[data-filter]')) el.onclick=()=>{
@@ -133,6 +138,7 @@ function bookCard(b,i) {
       <span class="info"><strong>${esc(b.title)}</strong>
         <small>${join([b.author,b.publisher,b.publishedDate])}</small>
         <small>${join([statuses[b.status],b.category,media[b.medium],b.location])}</small>
+        ${readingInfo(b)}
       </span>
     </button>
     <div class="book-options">
@@ -140,7 +146,9 @@ function bookCard(b,i) {
       <small>${b.source==='weread'?'微信读书 · 私有':b.public?'列入下次发布':'仅自己可见'}</small>
     </div>
     <div class="book-actions"><button class="link" data-edit="${i}">编辑</button>
-      <button class="link" data-add-note="${i}">记笔记</button></div>
+      <button class="link" data-add-note="${i}">记笔记</button>
+      ${state.weread && b.source==='weread-shelf' && b.externalId
+        ?`<button class="link" data-progress="${i}" aria-label="更新《${esc(b.title)}》的微信读书进度">更新进度</button>`:''}</div>
     </article>`;
 }
 function noteCard(n,i,catalog) {

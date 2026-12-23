@@ -10,6 +10,13 @@
 
 入口文件来自线上已部署的 JavaScript 包。管理端的发布提示已合入静态脚本，修改时直接编辑 `public/`。快照服务内含 jose，授权见 [LICENSE.jose.md](LICENSE.jose.md)。Jekyll 排除了整个 `cloudflare/` 目录。仓库本身公开，切勿提交真实密钥、Cookie、导出的备份或私库数据。
 
+## 微信读书与豆瓣
+
+- 在「我的藏书 → 手动录入」用书名或 ISBN 查找。自动查找优先查询微信读书和豆瓣，也可以只查其中一家或只在馆内匹配。豆瓣链接指向具体版本，微信读书的百分制评分与豆瓣评分分开显示。拍照录入后的联网补全也使用这两个来源。查书的 OpenAI 辅助默认关闭，拍照识别本身仍需 OpenAI。参见微信读书 Skill 的[搜索](https://github.com/Tencent/WeChatReading/blob/main/skills/search.md)和[图书详情](https://github.com/Tencent/WeChatReading/blob/main/skills/book.md)。
+- 在[微信读书管理页](https://fxleyu-library-admin.fxleyu.workers.dev/#weread)点「读取书架」，按书名、作者、分类、载体或导入状态筛选，勾选后点「导入或更新」。切换筛选会保留勾选。全选跳过私密阅读的书，仍可逐本勾选。只导入选中的电子书或有声书，默认不公开。每批最多 10 本。与同 ISBN 的纸书分开保留。参见[书架](https://github.com/Tencent/WeChatReading/blob/main/skills/shelf.md)。
+- 再次勾选已导入的书，或点「更新全部进度」，会更新阅读状态和可用的进度、阅读或收听时长，保留馆内编辑和笔记。进入微信读书页时自动同步本月统计，切换到本周、本年或累计时刷新对应周期。每个周期只保留最近一次成功的结果。参见[阅读统计](https://github.com/Tencent/WeChatReading/blob/main/skills/readdata.md)。
+- 个人统计、单书进度、时长和微信读书在线笔记均不进入公开快照或备份。JSON 备份保留已导入的书目和来源标识，恢复后可重新同步。要公开导入的书，请逐本列入发布并核对预览。
+
 ## 1. 准备本地配置
 
 在仓库根目录使用 [.node-version](../../.node-version) 指定的 Node.js。以下命令在同一终端执行，Wrangler 固定到试打包所用版本。
@@ -45,6 +52,8 @@ library_wrangler d1 migrations apply PUBLIC_DB --remote --config wrangler.admin.
 ```
 
 [私库](migrations/private/) 保存藏书、笔记、登录会话和调用计量。[发布库](migrations/public/) 保存当前和上一版书目及封面。新库需在管理页录入或通过「备份」恢复馆主自有数据，再确认首次发布。仓库中的 `_data/library.json` 是公开样本，无法恢复私库。
+
+已有环境升级微信读书功能时，只需部署管理端代码和静态资源。首次成功同步统计会自动在私库创建 [weread_stats 表](migrations/private/0002_weread_stats.sql)，不改变发布库。管理端需开启 `WEREAD_ENABLED` 并已配置对应 Secret。
 
 ## 3. 检查和部署 Worker
 
@@ -84,7 +93,7 @@ library_wrangler secret put OPENAI_API_KEY --config wrangler.vision.local.toml
 ## 5. 验收、发布与回滚
 
 1. 未登录访问管理站首页应显示 GitHub 登录入口，访问 `/admin.js` 和 `/api/state` 应返回 401。匿名访问[快照清单](https://fxleyu-library-snapshot.fxleyu.workers.dev/release/manifest) 应返回 403。
-2. 馆主登录后，进入「发布」核对预览。确认后，所选图书的封面、载体、藏本位置和关联笔记都会公开。未选择的书、未关联笔记及微信读书在线数据不进入快照。仅保存编辑不会更新公开书架。
+2. 馆主登录后，进入「发布」核对预览。确认后，所选图书的阅读状态、封面、载体、藏本位置和馆内关联笔记都会公开。未选择的书、未关联笔记及微信读书在线笔记、个人统计和进度不进入快照。仅保存编辑或同步进度不会更新公开书架。
 3. 要立即同步，在 [Actions](https://github.com/fxleyu/fxleyu.github.io/actions/workflows/pages.yml) 选择 `master` 并运行工作流，或在仓库执行 `gh workflow run pages.yml --ref master`。定时检查设在每小时第 17 分钟，版本未变时跳过。生产构建拉取最新快照并校验封面摘要，不会回写仓库中的样本。
 4. 核对管理端「已提交版本」与 [线上版本](https://fxleyu.github.io/library/version.json)，再检查书架、详情和封面。快照失败时先查 Actions 的 snapshot 步骤及两端的发布库绑定。
 5. 书目有误时在「发布 → 查看上一版」核对并恢复，再运行 Pages 工作流。Worker 代码有误时在 Cloudflare 的部署记录中回滚对应服务。代码回滚不会恢复 D1 数据，书目下架也不会删除已经提交到 Git 历史的公开样本。

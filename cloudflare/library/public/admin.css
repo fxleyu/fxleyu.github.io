@@ -101,7 +101,7 @@ dialog .cover {font-size:11px;padding-inline:8px;justify-content:center;align-it
 .c3 {background:#843e31;color:#fff4e4}
 .c4 {background:#dce4f4;color:#1c3a75}
 .book-options {text-align:right;font-size:14px;min-width:100px}
-.book-actions {display:flex;gap:16px}
+.book-actions {display:flex;flex-wrap:wrap;gap:0 16px}
 .grid {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:20px}
 .grid .book,.grid .open {display:block}
 .grid .book {border:0;padding-bottom:0}
@@ -168,6 +168,18 @@ dialog .error {margin:0 24px 18px}
 .choice {display:flex;align-items:flex-start;gap:12px;padding:15px 0;border-bottom:1px solid var(--line)}
 .choice input {margin-top:4px}
 .choice .prose {margin-top:8px}
+.reading-info,.shelf-row .imported {color:var(--blue)}
+.weread-stats,.weread-shelf,.weread-notes {max-width:920px}
+.weread-stats .split {flex-wrap:wrap}
+.weread-stats dl {grid-template-columns:repeat(5,minmax(0,1fr));gap:20px 12px;margin:24px 0}
+.weread-stats dt {font-size:14px}
+.weread-stats dd {font-size:18px;font-weight:650;font-variant-numeric:tabular-nums}
+.shelf-row label {flex:1;display:flex;align-items:flex-start;gap:12px;cursor:pointer}
+.shelf-row label>span {min-width:0}
+.shelf-row .warning,.shelf-row .imported {font-size:14px;margin-left:10px}
+.shelf-row a {font-size:14px;padding:6px 0}
+.shelf-tools select {min-width:110px}
+.bar [data-selected] {margin:0}
 .candidate {border-top:1px solid var(--line);margin-top:12px;padding-bottom:4px}
 #photo img {width:100%;max-height:36vh;object-fit:contain;margin:16px 0;background:#eee}
 @media(max-width:980px) {
@@ -199,7 +211,12 @@ dialog .error {margin:0 24px 18px}
   .toolbar select,.options select {font-size:16px}
   .book {gap:0 10px}
   .open {gap:12px}
-  .book-actions {gap:12px}
+  .book-actions {gap:0 12px}
+  .book-actions:has([data-progress]) {grid-column:1/-1;grid-row:auto;justify-content:flex-start}
+  .book:has([data-progress]) .book-options {align-self:center}
+  .weread-stats dl {grid-template-columns:repeat(3,minmax(0,1fr))}
+  .weread-stats .inline {width:100%}
+  .shelf-tools {grid-template-columns:1fr 1fr}
   .book-options {font-size:13px;min-width:0}
   .book-options small {font-size:12px}
   .grid {grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
@@ -226,6 +243,12 @@ dialog .error {margin:0 24px 18px}
   .empty {padding:40px 0}
 }
 @media(max-width:480px) {
+  .weread-stats dl {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .weread-stats dd {font-size:17px}
+  .shelf-row label {flex-basis:100%}
+  .shelf-row a {margin-left:30px}
+  .bar:has([data-selected]) {flex-wrap:wrap;row-gap:4px}
+  .bar [data-selected] {font-size:13px;flex-basis:100%}
   .fields {display:block}
   .fields .field {margin:14px 0}
   .book-lookup {grid-template-columns:auto minmax(0,1fr);gap:6px 12px}

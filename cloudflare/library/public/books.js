@@ -28,6 +28,8 @@ export function coverPreview(value) {
     return url.startsWith('/')?'https://fxleyu.github.io'+url:url;
   if (/^https:\/\/img\d?\.doubanio\.com\/view\/subject\/[lms]\/public\/s[\da-z_-]{1,50}\.(?:jpe?g|png|webp)$/i.test(url))
     return '/api/cover?url='+encodeURIComponent(url);
+  if (url.length<=1200&&/^https:\/\/(?:weread-1258476243\.file\.myqcloud\.com\/weread\/cover|wfqqreader-1252317822\.image\.myqcloud\.com\/cover|weread\.qq\.com\/cover)\/[\w/-]+(?:\.(?:png|jpe?g|webp))?$/i.test(url))
+    return '/api/cover?url='+encodeURIComponent(url);
   if (url.length<=16000&&/^data:image\/jpeg;base64,\/9j\/[a-zA-Z0-9+/]+={0,2}$/.test(url)) return url;
   if (
     /^https:\/\/books\.google\.com\/books\/content\?id=[\w-]{6,24}&printsec=frontcover&img=1&zoom=1$/.test(url) ||
@@ -79,11 +81,11 @@ function subject(value) {
   const id=String(value||'').trim().match(/^https:\/\/book\.douban\.com\/subject\/([1-9]\d{0,17})\/?(?:[?#][^\s]*)?$/i)?.[1];
   return id?'https://book.douban.com/subject/'+id+'/':'';
 }
-const descriptionLabels={douban:'豆瓣读书',ai:'OpenAI 生成',manual:'手动编辑','':'来源未标注'};
+const descriptionLabels={weread:'微信读书',douban:'豆瓣读书',ai:'OpenAI 生成',manual:'手动编辑','':'来源未标注'};
 function descriptionOrigin(b) {
   if (!present(b.description)) return '';
   if (b.descriptionSource==='douban') return b.verified!==false&&subject(b.doubanUrl)?'douban':'';
-  return ['ai','manual'].includes(b.descriptionSource)?b.descriptionSource:'';
+  return ['weread','ai','manual'].includes(b.descriptionSource)?b.descriptionSource:'';
 }
 function descriptionCredit(b) {
   const source=descriptionOrigin(b);
@@ -106,13 +108,19 @@ function descriptionOnly(base,b) {
     Object.assign(next,resetRating,{doubanUrl:subject(b.doubanUrl)});
   return next;
 }
-const summary = b => join([b.title,b.author,b.publisher,b.publishedDate,b.isbn && 'ISBN '+b.isbn,
-  present(b.doubanRating)?'豆瓣 '+b.doubanRating:'']);
+const ratings = b => [
+  present(b.doubanRating)?'豆瓣 '+b.doubanRating:'',
+  present(b.wereadRating)?'微信读书评分 '+b.wereadRating+'/100':'',
+  present(b.wereadReadingCount)?b.wereadReadingCount+' 人在读':'',
+  b.wereadSoldout?'微信读书已下架':''
+];
+const summary = b => join([b.title,b.author,b.publisher,b.publishedDate,b.isbn && 'ISBN '+b.isbn,...ratings(b)]);
+const providerLabel = b => esc(b.providers?.join('、')||b.provider||'');
 function evidence(book) {
   const sources = new Map();
   if (subject(book.doubanUrl)) sources.set(book.doubanUrl,'豆瓣条目');
   for (const source of Array.isArray(book.sources)?book.sources:[]) {
-    const url=safeLink(source?.url);
+    const url=safeLink(source?.url,book.provider==='微信读书'||book.providers?.includes('微信读书'));
     if (url&&!sources.has(url)) sources.set(url,source.title||new URL(url).hostname);
   }
   return [...sources].slice(0,6).map(([url,title])=>`<a class="evidence" href="${esc(url)}" target="_blank" rel="noreferrer">${esc(title)} ↗</a>`).join(' ');
@@ -167,15 +175,14 @@ function matchCard(base,b,i) {
   const offerFill=add.length&&(!onlyDescription||!add.includes('description')||
     add.some(k=>k!=='description'&&!(attachLink&&k==='doubanUrl')));
   const offerUpdate=update.length&&(!onlyDescription||update.some(k=>k!=='description')||offerFill);
-  const details=join([b.publisher,b.publishedDate,b.category,b.isbn&&'ISBN '+b.isbn,
-    present(b.doubanRating)?'豆瓣 '+b.doubanRating:'']);
+  const details=join([b.publisher,b.publishedDate,b.category,b.isbn&&'ISBN '+b.isbn,...ratings(b)]);
   return `<div class="match">
     ${thumbnail(b)}
     <div class="match-info">
       <div class="match-title">${esc(b.title)} ${b.author?'<span>'+esc(b.author)+'</span>':''}</div>
       ${details?'<small>'+details+'</small>':''}
       ${descriptionPanel(b)}
-      <div class="match-source">${esc(b.provider||'')}${evidence(b)}</div>
+      <div class="match-source">${providerLabel(b)}${evidence(b)}</div>
       ${different?'<span class="warning">'+namesOf(conflicts(base,b))+'有差异，请核对版本。</span>':''}
     </div>
     <div class="actions">
@@ -189,9 +196,10 @@ function matchCard(base,b,i) {
     </div>
   </div>`;
 }
-function aiOption(checked) {
-  return `<label class="check"><input type="checkbox" data-ai ${checked&&state.ai?'checked':''} ${state.ai?'':'disabled'}>用 OpenAI 联网补全书目</label>
-    <small>简介优先取自同版豆瓣条目。勾选后，缺少简介时可由 OpenAI 生成。OpenAI 仅接收书名、作者、ISBN 或豆瓣条目，消耗 API 额度。按 ISBN 查找备用封面时会访问 Google Books。</small>`;
+const priority = () => state.weread?'微信读书和豆瓣':'豆瓣';
+function aiOption(checked=false) {
+  return `<label class="check"><input type="checkbox" data-ai ${checked&&state.ai?'checked':''} ${state.ai?'':'disabled'}>资料不足时用 OpenAI 辅助查找或生成简介</label>
+    <small>自动查找优先查询${priority()}，查不到时可尝试 Open Library 和 Google Books。勾选后才会将书名、作者、ISBN 或豆瓣条目发给 OpenAI，消耗 API 额度。</small>`;
 }
 const comparison = `<details class="reference" open><summary>照片对照 · 点击图片放大</summary>
   <div><button type="button" aria-label="切换照片大小"><img alt="本次识别的书架照片"></button></div></details>`;
@@ -219,7 +227,15 @@ export function editBook(book = {}, replace, options = {}) {
           <input aria-label="书目关键词" placeholder="书名、ISBN 或豆瓣条目链接" value="${esc(book.title || book.isbn)}" id="lookup">
           <button type="button" data-lookup>查找</button>
         </div>
-        ${aiOption(options.ai??true)}
+        <label class="field">查找来源
+          <select data-provider>
+            <option value="auto">自动 · ${priority()}优先</option>
+            <option value="weread" ${state.weread?'':'disabled'}>仅微信读书${state.weread?'':'（未连接）'}</option>
+            <option value="douban">仅豆瓣</option>
+            <option value="local">仅馆内</option>
+          </select>
+        </label>
+        ${aiOption(options.ai)}
         <div id="matches" aria-live="polite"></div>
       </div>`}
     <div class="fields">
@@ -243,7 +259,7 @@ export function editBook(book = {}, replace, options = {}) {
           <small role="status" data-cover-status></small>
         </div></div>`}
     </div>
-    ${privateOnly?'':`<p class="muted">发布时同步站内书封、上传的缩略图以及豆瓣、Open Library、Google Books 支持的书封。请仅使用可公开的图片。其他外链使用排版书封。</p><div class="split"><h3>豆瓣评分</h3>
+    ${privateOnly?'':`<p class="muted">发布时同步站内书封、上传的缩略图以及微信读书、豆瓣、Open Library、Google Books 支持的书封。请仅使用可公开的图片。其他外链使用排版书封。</p><div class="split"><h3>豆瓣评分</h3>
       <a data-douban target="_blank" rel="noreferrer">去豆瓣核对 ↗</a></div>
       <p class="muted">请按版本人工核对。暂无评分时留空。</p>
       <div class="fields">
@@ -285,6 +301,14 @@ export function editBook(book = {}, replace, options = {}) {
   const query=$('#lookup',d);
   const complete=$('[data-complete]',d);
   const lookup=$('[data-lookup]',d);
+  const provider=$('[data-provider]',d);
+  const allowAI=$('[data-ai]',d);
+  provider.onchange=()=>{
+    resetResults();
+    allowAI.disabled=!state.ai||provider.value!=='auto';
+    if (allowAI.disabled) allowAI.checked=false;
+    updatePreview();
+  };
   const hint=$('#rating-hint',d);
   const formFields=[...metadataFields,'descriptionSource'];
   const read=()=>Object.fromEntries(formFields.map(k=>[k,f[k].value]));
@@ -317,7 +341,7 @@ export function editBook(book = {}, replace, options = {}) {
     }
     if (complete) {
       $('[data-current-title]',d).textContent=b.title||'待核对书目';
-      $('[data-current-key]',d).textContent='按'+(item?'豆瓣条目':b.isbn.trim()?'ISBN':'书名')+'查询，默认只补空项。';
+      $('[data-current-key]',d).textContent='按'+(item&&provider.value!=='weread'?'豆瓣条目':b.isbn.trim()?'ISBN':'书名')+'查询，默认只补空项。';
     }
   }
   function resetResults() {change++;target.replaceChildren();}
@@ -435,17 +459,19 @@ export function editBook(book = {}, replace, options = {}) {
   async function search(supplement) {
     const current=read();
     const title=current.title.trim(), isbn=current.isbn.trim();
-    const q=supplement?subject(current.doubanUrl)||isbn||title:subject(query.value)||query.value.trim()||title||isbn;
+    const entry=provider.value==='weread'?'':subject(current.doubanUrl);
+    const q=supplement?entry||isbn||title:subject(query.value)||query.value.trim()||title||isbn;
     if (!q) throw Error('输入书名、ISBN 或豆瓣条目链接后查找。');
     resetResults();
     const seq=change;
-    const ai=$('[data-ai]',d).checked;
+    const ai=provider.value==='auto'&&allowAI.checked;
     const other=supplement?lookup:complete;
     if (other) other.disabled=true;
-    target.innerHTML='<p class="muted">正在查询豆瓣'+(ai?'和 OpenAI 联网来源':'等书目')+'…</p>';
+    const label={auto:subject(q)?'豆瓣':priority(),weread:'微信读书',douban:'豆瓣',local:'馆内书目'};
+    target.textContent='正在查询'+label[provider.value]+'…';
     try {
       const {books=[],notice,doubanUrl}=await api('/api/lookup',{
-        q,author:current.author.trim(),requestId:crypto.randomUUID(),ai,
+        q,author:current.author.trim(),requestId:crypto.randomUUID(),ai,provider:provider.value,
         ...(editing?{excludeId:book.id}:{}),...(supplement?{title,isbn,needCategory:!current.category.trim()}:{})
       });
       if (!d.open||seq!==change) return;
@@ -520,7 +546,7 @@ export function openPhoto() {
       ${select('裁切照片','crop',{all:'整张',top:'上半张',bottom:'下半张',left:'左半张',right:'右半张'},'all')}
     </div>
     <p class="callout">点击「开始识别」才会将压缩照片发送至 OpenAI，消耗 API 额度。请先检查画面中的私人信息。识别后需逐本核对并确认入库。</p>
-    ${aiOption(true)}
+    ${aiOption()}
     <small>勾选后自动查找前 12 本，后续条目由你选择是否继续。</small>
     <p role="status" data-processing></p>`,'开始识别',async ()=>{
     if (!image) throw Error('请先选择照片。');
@@ -584,7 +610,7 @@ function reviewCandidates(books,notice,image,ai) {
       <div class="actions"><button type="button" data-continue></button>
         <button type="button" data-basic>馆内匹配</button>
         <button type="button" data-stop hidden>停止后续补全</button></div>
-      <small>联网补全仅用书名、作者与 ISBN 查询 OpenAI，消耗已有 API 额度。馆内匹配不使用 AI。</small>
+      <small>联网补全优先按书名、作者和 ISBN 查询${priority()}。${ai?'已启用 OpenAI 辅助，可能消耗 API 额度。':'未启用 OpenAI 辅助。'}馆内匹配不联网。</small>
     </div>
     <div class="split"><label><input type="checkbox" checked id="check-all"> 全选</label>
       <button type="button" class="link" id="append">＋ 补录遗漏</button></div>
@@ -612,7 +638,7 @@ function reviewCandidates(books,notice,image,ai) {
     const undecided=current.filter(r=>r.match&&!r.applied).length;
     const adopted=current.filter(r=>r.applied).length;
     $('[data-summary]',d).textContent=`已采用 ${adopted} 本 · 待确认 ${undecided} 本 · 未匹配 ${missing} 本 · 待查 ${available().length} 本`;
-    more.hidden=running||!state.ai||!available().length;
+    more.hidden=running||!available().length;
     more.textContent=ai?'继续补全':'联网补全';
     basic.hidden=running||!available().length;
     stop.hidden=!running||stopped;
@@ -647,7 +673,7 @@ function reviewCandidates(books,notice,image,ai) {
     panel.innerHTML=`<p class="${row.applied?'muted':'warning'}">${row.applied?'已采用书目信息':warning+'，请核对'}
       ${esc(match.notice)}</p><div class="photo-suggestion">${thumbnail(candidate)}${row.applied?'<small>'+esc(candidate.title)+'</small>':`<div>${summary(candidate)}</div>
       <button class="link" type="button" data-apply>采用此版本</button>`}</div>
-      ${descriptionPanel(row.applied?book:candidate)}${evidence(candidate)}`;
+      ${descriptionPanel(row.applied?book:candidate)}<div class="match-source">${providerLabel(candidate)}${evidence(candidate)}</div>`;
     if (!row.applied) $('[data-apply]',panel).onclick=()=>{
       row.book=mergeMetadata(row.book,candidate,true);
       row.applied=true;row.touched=true;
@@ -689,13 +715,13 @@ function reviewCandidates(books,notice,image,ai) {
       controls();
     };
   }
-  async function enrich(useAI) {
+  async function enrich(online) {
     if (running) return;
-    running=true;stopped=false;ai=useAI;
+    running=true;stopped=false;
     // Re-check each row before sending and applying, since editing remains enabled.
-    const plan=available().slice(0,useAI?12:rows.length);
+    const plan=available().slice(0,online?12:rows.length);
     const notices=new Set();
-    const label=useAI?'联网补全':'馆内匹配';
+    const label=online?'联网补全':'馆内匹配';
     const message=$('[data-notice]',d);
     message.textContent='';
     let done=0;
@@ -708,7 +734,7 @@ function reviewCandidates(books,notice,image,ai) {
         progress.textContent=`${label}中 · ${done} / ${plan.length}，可同时校对书目`;
         const result=await api('/api/enrich',{
           books:batch.map(({book:b})=>({title:b.title||'',author:b.author||'',isbn:b.isbn||''})),
-          ai:useAI,requestId:crypto.randomUUID()
+          online,ai:online&&ai,requestId:crypto.randomUUID()
         });
         if (!d.open||stopped) return;
         if (!Array.isArray(result.matches)||result.matches.length!==batch.length) throw Error('返回的书目数量与选中项不符。');
@@ -724,8 +750,8 @@ function reviewCandidates(books,notice,image,ai) {
               row.applied=true;
             }
           } else {
-            row.message=useAI?'暂无匹配书目，点「查找 / 核对版本」可按单本复查。':'馆内暂无记录，可联网查找。';
-            if(!useAI)row.pending=true;
+            row.message=online?'暂无匹配书目，点「查找 / 核对版本」可按单本复查。':'馆内暂无记录，可联网查找。';
+            if(!online)row.pending=true;
           }
           renderMatch(row);
         });
@@ -758,7 +784,7 @@ function reviewCandidates(books,notice,image,ai) {
   };
   more.onclick=()=>enrich(true);
   basic.onclick=()=>enrich(false);
-  stop.onclick=()=>{stopped=true;progress.textContent='已停止后续补全，已发出的查询仍可能消耗额度。';controls();};
+  stop.onclick=()=>{stopped=true;progress.textContent='已停止后续补全。'+(ai?'已发出的查询仍可能消耗额度。':'');controls();};
   sync();
   if (ai&&books.length) enrich(true);
 }

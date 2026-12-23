@@ -1,42 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DatabaseSync } from 'node:sqlite';
-import { createHash, sign, generateKeyPairSync } from 'node:crypto';
+import { sign, generateKeyPairSync } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import admin from './admin.mjs';
 import snapshot from './snapshot.mjs';
 import vision from './vision.mjs';
 import { pullLibrary } from '../../scripts/pull-library.mjs';
 
-const hash = value => createHash('sha256').update(value).digest('hex');
-const migration = name => readFileSync(new URL('./migrations/'+name+'/0001_initial.sql',import.meta.url),'utf8');
-function database(name) {
-  const raw = new DatabaseSync(':memory:');
-  raw.exec(migration(name));
-  const convert = row => row == null ? null : Object.fromEntries(Object.entries(row).map(([k,v]) => [k,v instanceof Uint8Array ? [...v] : v]));
-  return {
-    raw,
-    prepare(sql, args = []) {
-      const db = this;
-      return {
-        bind(...values) {return db.prepare(sql, values.map(v => v instanceof ArrayBuffer ? new Uint8Array(v) : v))},
-        async first() {return convert(raw.prepare(sql).get(...args))},
-        async all() {return {results:raw.prepare(sql).all(...args).map(convert)}},
-        run() {return {meta:raw.prepare(sql).run(...args)}},
-      };
-    },
-    async batch(items) {
-      raw.exec('BEGIN');
-      try {
-        const results = items.map(item=>item.run());
-        raw.exec('COMMIT');
-        return results;
-      } catch(e) {raw.exec('ROLLBACK'); throw e}
-    }
-  }
-}
-const actor='a'.repeat(43);
-const site='https://example.invalid';
+import {database, hash, site, actor, migration} from './test-support.mjs';
+
 const snapshotSite='https://fxleyu-library-snapshot.fxleyu.workers.dev';
 const remote='https://img1.doubanio.com/view/subject/l/public/s100.jpg';
 const bytes = id => Buffer.from([255,216,255,0,1,id,255,217]);

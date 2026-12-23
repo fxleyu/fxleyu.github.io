@@ -9,7 +9,7 @@ export const join = values => values.filter(v => v !== '' && v != null).map(esc)
 export const statuses = {reading:'在读', unread:'想读', finished:'已读', paused:'暂停', unknown:'未标记'};
 export const kinds = {note:'笔记', highlight:'划线', thought:'想法'};
 export const media = {paper:'纸书', ebook:'电子书', audio:'有声书'};
-export const sourceNames = {manual:'手动', history:'旧文', photo:'照片', weread:'微信读书', file:'文件'};
+export const sourceNames = {manual:'手动', history:'旧文', photo:'照片', weread:'微信读书', 'weread-shelf':'微信读书', file:'文件'};
 export const state = {};
 export const today = () => new Intl.DateTimeFormat('sv-SE', {timeZone:'Asia/Shanghai'}).format(new Date());
 export function day(value) {
@@ -44,7 +44,10 @@ export function notify(message) {
 }
 export function report(root, message) {
   const el = $('.error',root);
-  if (!el) return notify(message);
+  if (!el) {
+    if (message) notify(message);
+    return;
+  }
   el.textContent = message;
   el.hidden = !message;
   if (message) el.scrollIntoView({block:'nearest'});

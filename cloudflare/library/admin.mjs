@@ -177,8 +177,12 @@ __name(lookup, "lookup");
 // src/covers.js
 var doubanImage = /^https:\/\/img\d?\.doubanio\.com\/view\/subject\/[lms]\/public\/s[\da-z_-]{1,50}\.(?:jpe?g|png|webp)$/i;
 var isDoubanCover = __name((value) => typeof value === "string" && doubanImage.test(value), "isDoubanCover");
+function weReadCover(value) {
+  if (typeof value !== "string" || value.length > 1200) return "";
+  return /^https:\/\/(?:weread-1258476243\.file\.myqcloud\.com\/weread\/cover|wfqqreader-1252317822\.image\.myqcloud\.com\/cover|weread\.qq\.com\/cover)\/[\w/-]+(?:\.(?:png|jpe?g|webp))?$/i.test(value) ? value : "";
+}
 function catalogCover(value) {
-  return typeof value === "string" && (/^\/img\/library\/[\w-]+\.(?:jpg|jpeg|png|svg|webp)$/i.test(value) || isDoubanCover(value) || /^https:\/\/covers\.openlibrary\.org\/b\/(?:id|isbn)\/\d{1,13}-[SML]\.jpg(?:\?default=false)?$/.test(value) || /^https:\/\/books\.google\.com\/books\/content\?id=[\w-]{6,24}&printsec=frontcover&img=1&zoom=1$/.test(value)) ? value : "";
+  return typeof value === "string" && (/^\/img\/library\/[\w-]+\.(?:jpg|jpeg|png|svg|webp)$/i.test(value) || isDoubanCover(value) || weReadCover(value) || /^https:\/\/covers\.openlibrary\.org\/b\/(?:id|isbn)\/\d{1,13}-[SML]\.jpg(?:\?default=false)?$/.test(value) || /^https:\/\/books\.google\.com\/books\/content\?id=[\w-]{6,24}&printsec=frontcover&img=1&zoom=1$/.test(value)) ? value : "";
 }
 __name(catalogCover, "catalogCover");
 function thumbnailMap(text3, keys) {
@@ -567,7 +571,10 @@ function source(data, old) {
 __name(source, "source");
 var cleanId = __name((value) => link(optional(value, 100), /^[a-z0-9][a-z0-9_-]*$/i) || crypto.randomUUID(), "cleanId");
 function asBook(data, old = null, restore = false) {
-  const origin = source(data, old);
+  const linked = old?.source === "weread-shelf" || (!old && restore && data?.source === "weread-shelf");
+  const origin = linked ? "weread-shelf" : source(data, old);
+  const externalId = linked && old ? old.externalId : optional(data.externalId);
+  if (linked && !shelfId.test(externalId)) fail("无效的微信读书书目标识。");
   const id2 = old?.id || cleanId(restore ? data.id : "");
   const slug = old?.slug || (restore && data.slug ? cleanId(data.slug) : "b-" + id2);
   const title = optional(data.title, 400), isbn = normalizeISBN(data.isbn);
@@ -583,7 +590,7 @@ function asBook(data, old = null, restore = false) {
   const sameText = old?.description === description;
   const original = data.descriptionSource ?? (sameText ? old?.descriptionSource : "");
   const matchingLink = !old || old.doubanUrl === doubanUrl || !sameText;
-  const descriptionSource = !description ? "" : original === "douban" && doubanUrl && matchingLink ? "douban" : original === "ai" ? "ai" : original === "manual" || original === "douban" ? "manual" : "";
+  const descriptionSource = !description ? "" : original === "douban" && doubanUrl && matchingLink ? "douban" : original === "weread" ? "weread" : original === "ai" ? "ai" : original === "manual" || original === "douban" ? "manual" : "";
   const coverUrl = privateCover(data.coverUrl);
   const articleUrl = link(optional(data.articleUrl, 600), /^(?:https:\/\/fxleyu\.github\.io)?\/(?!\/)[^\s\\?#]*$/);
   return {
@@ -608,7 +615,8 @@ function asBook(data, old = null, restore = false) {
     public: data.public === true,
     source: origin,
     medium: choice(data.medium, ["paper", "ebook", "audio"]),
-    externalId: optional(data.externalId),
+    externalId,
+    ...(linked && old?.readingStats ? {readingStats: old.readingStats} : {}),
     createdAt: old?.createdAt || restore && optional(data.createdAt, 40) || (new Date()).toISOString(),
     updatedAt: (new Date()).toISOString()
   };
@@ -640,6 +648,8 @@ function asNote(data, old, restore, map) {
 }
 __name(asNote, "asNote");
 function bookKey(b) {
+  // Keep a physical copy and the owner's digital copy distinct even when ISBNs match.
+  if (b.source === "weread-shelf") return "weread:" + b.externalId;
   return b.isbn || b.doubanUrl || JSON.stringify([b.title, b.author, b.publisher, b.publishedDate, b.medium]).normalize("NFKC").toLowerCase().replace(/\s/g, "");
 }
 __name(bookKey, "bookKey");
@@ -655,7 +665,8 @@ async function insert(db, books, notes2, restore = false) {
   if (!books.length && !notes2.length) fail("\u6CA1\u6709\u53EF\u5BFC\u5165\u7684\u6570\u636E\u3002");
   const existing = await records(db, "books");
   const used = new Map(), remap = new Map(), statements = [];
-  const keys = __name((b) => ["id:" + b.id, "slug:" + b.slug, "key:" + bookKey(b), b.doubanUrl, b.isbn].filter(Boolean), "keys");
+  const keys = b => ["id:" + b.id, "slug:" + b.slug, "key:" + bookKey(b),
+    ...(b.source === "weread-shelf" ? [] : [b.doubanUrl, b.isbn])].filter(Boolean);
   const remember = __name((b) => keys(b).forEach((k) => used.set(k, b.id)), "remember");
   existing.forEach(remember);
   for (const entry of books) {
@@ -1201,6 +1212,7 @@ function publicSource() {
   __name(detail, "detail");
   return {
     conflicts,
+    get unavailable() { return stopped; },
     async search(q, manual) {
       if (q.doubanUrl) {
         const book2 = await detail(q.doubanUrl);
@@ -1231,7 +1243,7 @@ function publicSource() {
         choices = ranked;
       }
       const selected = [], suggested = [], exact = new Set();
-      for (const choice2 of choices.slice(0, manual ? q.isbn ? 5 : 8 : q.author ? 2 : 1)) {
+      for (const choice2 of choices.slice(0, manual ? 5 : q.author ? 2 : 1)) {
         const book2 = await detail(choice2.doubanUrl);
         if (book2 && (q.isbn ? book2.isbn === q.isbn : findBooks({ title: q.title }, [book2]).length)) {
           selected.push({ ...book2, coverUrl: book2.coverUrl || (compatible(book2, choice2) ? choice2.coverUrl : "") });
@@ -1285,6 +1297,90 @@ function publicSource() {
 }
 __name(publicSource, "publicSource");
 
+// WeRead Skill 1.0.7, search.md and book.md. Search groups may report scope 17 for ebooks.
+function weReadDate(value) {
+  const raw = label(value);
+  if (/^\d{10}$/.test(raw)) return new Date((Number(raw) + 8 * 3600) * 1000).toISOString().slice(0, 10);
+  return raw.match(/^\d{4}(?:-\d{1,2}){0,2}(?=$|[ T])/)?.[0] || "";
+}
+function weReadCandidate(row, detail) {
+  const info = row.bookInfo;
+  const field = (k, limit) => (string(detail?.[k]) || string(info[k])).slice(0, limit);
+  const description = field("intro", 6000);
+  const link = readerLink(detail, info);
+  const rating = detail?.newRating ?? row.newRating;
+  const reader = link && (link === detail?.readerLink || link === info.readerLink);
+  return {
+    title: field("title", 400), author: field("author", 500), publisher: field("publisher", 250),
+    isbn: normalizeISBN(label(detail?.isbn)), publishedDate: weReadDate(detail?.publishTime),
+    category: field("category", 120), description, descriptionSource: description ? "weread" : "",
+    coverUrl: weReadCover(detail?.cover) || weReadCover(info.cover),
+    doubanUrl: "", doubanRating: null, ratingUpdatedAt: "",
+    provider: "微信读书", verified: !!detail, suggestion: !detail,
+    wereadRating: Number.isFinite(rating) && rating >= 0 && rating <= 100 ? rating : null,
+    wereadReadingCount: Number.isSafeInteger(row.readingCount) && row.readingCount >= 0 ? row.readingCount : null,
+    wereadSoldout: info.soldout === 1,
+    sources: link ? [{title: reader ? "微信读书 · 打开阅读" : "微信读书 · 查看详情", url: link}] : []
+  };
+}
+function weReadSource(env, notices) {
+  const memo = new Map();
+  let stopped = false;
+  async function request(api, fields) {
+    const key = JSON.stringify([api, fields]);
+    if (memo.has(key)) return memo.get(key);
+    if (stopped) return null;
+    const result = call(env, api, fields).catch(err => {
+      // Stop querying this gateway for the rest of the request on timeout or error.
+      stopped = true;
+      notices.add(err.status === 429 ? "微信读书请求受限，请稍后再试。" : "微信读书暂时不可用，请检查连接或稍后重试。");
+      return null;
+    });
+    memo.set(key, result);
+    return result;
+  }
+  return async (q, manual, context) => {
+    const keyword = q.isbn || q.title;
+    if (!keyword || q.doubanUrl || env.WEREAD_ENABLED !== "true" || !env.WEREAD_API_KEY) return [];
+    const data = await request("/store/search", {keyword, scope: 10, context});
+    if (!data) return [];
+    if (!Array.isArray(data.results)) {
+      notices.add("微信读书未返回有效搜索结果。");
+      return [];
+    }
+    // Only inspect a bounded set of relevant editions, with one detail request per book.
+    const books = new Map();
+    for (const group of data.results) {
+      for (const row of list(group?.books)) {
+        const info = row?.bookInfo, bookId = id(info?.bookId);
+        if (!bookId || !string(info?.title) || books.has(bookId)) continue;
+        if (!q.isbn && !findBooks({title:q.title}, [info]).length) continue;
+        books.set(bookId, row);
+        if (books.size >= (manual ? 5 : 2)) break;
+      }
+      if (books.size >= (manual ? 5 : 2)) break;
+    }
+    const candidates = [], ordered = [...books];
+    // A single good hit suffices for ISBN and photo lookups. Fetch title variants in pairs.
+    const batch = manual && !q.isbn ? 2 : 1;
+    for (let start = 0; start < ordered.length; start += batch) {
+      const rows = ordered.slice(start, start + batch);
+      const details = await Promise.all(rows.map(([bookId]) => request("/book/info", {bookId})));
+      for (const [i, [bookId, row]] of rows.entries()) {
+        const detail = details[i];
+        if (detail && (id(detail.bookId) !== bookId || !string(detail.title))) continue;
+        const value = weReadCandidate(row, detail);
+        if (q.isbn && value.isbn !== q.isbn) continue;
+        if (!q.isbn && !findBooks({title:q.title}, [value]).length) continue;
+        candidates.push(value);
+        if (q.isbn || !manual && precise(q, value)) return candidates;
+      }
+      if (stopped && q.isbn) break;
+    }
+    return candidates;
+  };
+}
+
 // src/resolve.js
 function field(value, limit = 256) {
   if (value == null) return "";
@@ -1300,11 +1396,13 @@ function query(item, manual) {
   const isbn = normalizeISBN(number);
   if (!manual && number && !isbn) return null;
   if (doubanUrl && number && !isbn) fail("\u8BF7\u6838\u5BF9\u539F\u4E66 ISBN\u3002");
-  if (!isbn && manual && (/^isbn(?:[-‐‑–— :：]|\d)/i.test(raw.normalize("NFKC")) || /^\d{9,12}[\dX]$/i.test(raw.replace(/[\s-]/g, "")))) fail("\u8BF7\u6838\u5BF9 ISBN\u3002");
+  if (!isbn && manual && (/^isbn(?:[-‐‑–— :：]|\d)/i.test(raw.normalize("NFKC")) || /^\d{9,12}[\dX]$/.test(digits(raw)))) fail("请核对 ISBN。");
   const title = (manual && (isbn || doubanUrl) ? field(item.title, 400) : raw).replace(/^《([^《》]+)》$/, "$1").trim();
   const author = field(item.author, 500);
   if ([title, author].some((v) => /:\/\/|^(?:file|javascript|data|mailto|ftp|http|https):|^\/\//i.test(v)))
     fail("\u4EC5\u652F\u6301\u8C46\u74E3\u56FE\u4E66\u6761\u76EE\u94FE\u63A5\u3001\u4E66\u540D\u6216 ISBN\u3002");
+  if ([title, author].some((v) => /\b(?:bearer\s+|(?:wrk|sk)-[\w-]{8,}|(?:api[_-]?key|token)\s*[:=])/i.test(v)))
+    fail("请只输入书目，不要输入访问凭据。");
   if (!title && !isbn && !doubanUrl) {
     if (manual) fail("\u8BF7\u8F93\u5165\u4E66\u540D\u3001ISBN \u6216\u8C46\u74E3\u56FE\u4E66\u94FE\u63A5\u3002");
     return null;
@@ -1338,7 +1436,18 @@ function unique(rows) {
     if (hit) {
       if (!b.isbn && !b.doubanUrl || !compatible(hit, b)) continue;
       if (b.provider !== "\u9986\u5185\u8BB0\u5F55") {
-        for (const k of ["category", "coverUrl"]) if (!hit[k] && b[k]) hit[k] = b[k];
+        for (const k of ["category", "coverUrl", "publisher", "publishedDate", "author"]) if (!hit[k] && b[k]) hit[k] = b[k];
+        if (b.provider === "微信读书") {
+          hit.wereadRating = b.wereadRating;
+          hit.wereadReadingCount = b.wereadReadingCount;
+          hit.wereadSoldout = b.wereadSoldout;
+        }
+        if (b.provider === "豆瓣" && b.verified && !hit.doubanUrl) {
+          hit.doubanUrl = b.doubanUrl;
+          hit.doubanRating = b.doubanRating;
+          hit.ratingUpdatedAt = b.ratingUpdatedAt;
+        }
+        if (hit.provider !== b.provider) hit.providers = [...new Set([...(hit.providers || [hit.provider]), b.provider])];
         if (b.description && (!hit.description || b.descriptionSource === "douban" && hit.descriptionSource !== "douban")) {
           hit.description = b.description;
           hit.descriptionSource = b.descriptionSource;
@@ -1358,7 +1467,7 @@ __name(unique, "unique");
 function rankManual(q, rows) {
   if (q.isbn || q.doubanUrl) return unique(rows).slice(0, 1);
   const exact = [], uncertain = [], other = [];
-  for (const provider of ["\u8C46\u74E3", "OpenAI \u8054\u7F51", "Open Library", "\u9986\u5185\u8BB0\u5F55"]) {
+  for (const provider of ["微信读书", "豆瓣", "馆内记录", "Open Library", "OpenAI 联网"]) {
     const group = rows.filter((b) => b.provider === provider);
     const byTitle = findBooks({ title: q.title }, group, group.length);
     for (const b of byTitle) {
@@ -1395,29 +1504,63 @@ async function fillSynopses(rows, describe, id2, notices) {
   }
 }
 __name(fillSynopses, "fillSynopses");
+function needsFallbackCover(book) {
+  return !book.coverUrl && (book.provider === "Open Library" || book.provider === "OpenAI 联网");
+}
 async function resolveBooks(env, body, manual, online2, describe) {
   const inputs = manual ? [body] : body.books;
   if (!Array.isArray(inputs) || !inputs.length || inputs.length > 4) fail("\u8BF7\u6BCF\u6B21\u67E5\u8BE2 1 \u81F3 4 \u672C\u4E66\u3002");
   const items = inputs.map((item) => query(item, manual));
-  const library = (await records(env.DB, "books")).filter((b) => b.source !== "weread" && !(manual && body.excludeId && body.excludeId === b.id)).map(referenceBook);
-  const local = items.map((q) => q ? findBooks(q, library) : []);
+  // ai:true keeps the original batch contract. online:true enables catalog-only lookup.
+  const provider = manual ? choice(body.provider, ["auto", "weread", "douban", "local"]) :
+    body.ai === true || body.online === true ? "auto" : "local";
+  const automatic = provider === "auto";
+  const library = automatic || provider === "local" ? (await records(env.DB, "books"))
+    .filter(b => b.source !== "weread" && !(manual && body.excludeId && body.excludeId === b.id)).map(referenceBook) : [];
+  const local = items.map(q => q ? findBooks(q, library) : []);
   const lists = items.map(() => []);
   const notices = new Set(), pending = [];
-  const source2 = publicSource();
-  const assisted = body.ai === true && env.VISION_ENABLED === "true" && env.VISION;
+  const douban = publicSource(), searchWeRead = weReadSource(env, notices);
+  const assisted = automatic && body.ai === true && env.VISION_ENABLED === "true" && env.VISION;
   const supplement = manual && Object.hasOwn(body, "title");
   let draft = assisted ? describe : null;
   for (const [i, q] of items.entries()) {
-    if (!q || !manual && body.ai !== true) continue;
+    if (!q || provider === "local") continue;
+    if (provider === "weread" && (env.WEREAD_ENABLED !== "true" || !env.WEREAD_API_KEY))
+      fail("微信读书尚未连接，请改用自动查找或豆瓣。", 503);
+    if (provider === "weread" && q.doubanUrl) fail("微信读书查找请使用书名或 ISBN。");
     if (!manual) {
       const hit = matchBook(q, local[i]);
       if (hit && hit.book.isbn && hit.book.publisher && hit.book.doubanUrl && hit.book.description && (hit.confidence !== "ambiguous" || hit.book.title === q.title && local[i].length === 1)) continue;
     }
-    lists[i] = unique(await source2.search(q, manual));
-    if (source2.conflicts.has(q)) return { books: [], notice: "\u8C46\u74E3\u6761\u76EE\u4E0E\u539F ISBN \u4E0D\u4E00\u81F4\uFF0C\u8BF7\u6838\u5BF9\u540E\u5206\u522B\u67E5\u627E\u3002" };
-    const verified = lists[i].filter((b) => precise(q, b));
-    const target = q.isbn || q.doubanUrl ? 1 : 5;
-    if (manual ? verified.length < target || supplement && body.needCategory !== false && verified.some((b) => !b.category) : !matchBook(q, lists[i].filter((b) => !b.suggestion))) pending.push(i);
+    // Keep the context limited to this query. Never forward the full form or photo.
+    const context = manual ? string(body.q) : "拍照录入，补全书目 " + [q.title, q.author, q.isbn].filter(Boolean).join(" ");
+    const [subjects, editions] = await Promise.all([
+      provider === "weread" ? [] : douban.search(q, manual),
+      provider === "douban" ? [] : searchWeRead(q, manual, context)
+    ]);
+    if (douban.conflicts.has(q)) return { books: [], notice: "豆瓣条目与原 ISBN 不一致，请核对后分别查找。" };
+    if (douban.unavailable) notices.add("豆瓣暂时无法核实完整条目。");
+    // If the editor started with a Douban link, only enrich the verified edition by its ISBN.
+    const [entry] = subjects;
+    if (automatic && supplement && q.doubanUrl && entry?.isbn && (!entry.description || !entry.coverUrl)) {
+      editions.push(...await searchWeRead({isbn:entry.isbn}, true, "按 ISBN 补全书目 " + entry.isbn));
+    }
+    lists[i] = unique([...subjects, ...editions]);
+    const resolved = () => [...lists[i], ...local[i]].some(b => precise(q,b));
+    if (!automatic || resolved()) continue;
+    // Do not broaden a specific Douban link into a title or ISBN search.
+    if (!q.doubanUrl && (q.isbn || q.title.length <= 256)) {
+      try {
+        const res = await lookup(q.isbn || q.title, env);
+        const books = findBooks(q.isbn ? {isbn:q.isbn} : {title:q.title}, res.books);
+        lists[i].push(...books.map(b => ({ ...b, description: "", descriptionSource: "", provider: "Open Library" })));
+      } catch (err) {
+        if (err.status === 400) throw err;
+        notices.add("备用书目服务暂不可用。");
+      }
+    }
+    if (!resolved()) pending.push(i);
   }
   if (assisted && pending.length) {
     try {
@@ -1427,7 +1570,7 @@ async function resolveBooks(env, body, manual, online2, describe) {
         for (const [pos, i] of pending.entries()) {
           const rows = [];
           for (const b of (data.results[pos] || []).slice(0, 5)) {
-            const book2 = await source2.check(b, items[i]);
+            const book2 = await douban.check(b, items[i]);
             if (book2) rows.push(book2);
           }
           lists[i] = unique([...lists[i], ...rows]);
@@ -1442,36 +1585,23 @@ async function resolveBooks(env, body, manual, online2, describe) {
       notices.add("OpenAI \u67E5\u8BE2\u672A\u5B8C\u6210\uFF0C\u5DF2\u4FDD\u7559\u5176\u4ED6\u6765\u6E90\u7684\u7ED3\u679C\u3002");
     }
   }
-  for (const [i, q] of items.entries()) {
-    if (!q || !manual && (body.ai !== true || lists[i].some((b) => !b.suggestion) || local[i].length)) continue;
-    if (q.doubanUrl && !q.isbn || !q.isbn && q.title.length > 256 || lists[i].filter((b) => precise(q, b)).length >= (q.isbn ? 1 : 5)) continue;
-    try {
-      const res = await lookup(q.isbn || q.title, env);
-      const books = findBooks(q.doubanUrl ? { isbn: q.isbn, title: q.title, author: q.author } : q.isbn ? { isbn: q.isbn } : { title: q.title }, res.books);
-      if (q.doubanUrl && books.length) notices.add("\u4EC5\u6309 ISBN \u6838\u5BF9\uFF0C\u8C46\u74E3\u6761\u76EE\u4ECD\u9700\u786E\u8BA4\u3002");
-      lists[i].push(...books.map((b) => ({ ...b, description: "", descriptionSource: "", provider: "Open Library" })));
-    } catch (err) {
-      if (err.status === 400) throw err;
-      if (!manual) break;
-    }
-  }
   if (manual) {
     const q = items[0];
     const books = rankManual(q, [...lists[0], ...local[0]]);
-    if (!books.length && supplement && q.isbn && q.title) {
+    if (automatic && !q.doubanUrl && !books.length && supplement && q.isbn && q.title) {
       const coverOnly = { title: q.title, author: q.author, isbn: q.isbn, provider: "Google Books" };
       await supplementCovers([coverOnly]);
       if (coverOnly.coverUrl) books.push(coverOnly);
-    } else await supplementCovers(books);
-    if (!books.length && q.title && draft) {
+    } else if (automatic) await supplementCovers(books.filter(needsFallbackCover));
+    if (!books.length && q.title && !q.doubanUrl && draft) {
       const original = draftBook(q);
       await fillSynopses([original], draft, body.requestId, notices);
       if (original.description) books.push(original);
     } else await fillSynopses(books, draft, body.requestId, notices);
-    if (books.some((b) => b.descriptionSource === "ai")) notices.add("\u672A\u53D6\u5F97\u5BF9\u5E94\u7684\u8C46\u74E3\u5185\u5BB9\u7B80\u4ECB\uFF0CAI \u751F\u6210\u7684\u90E8\u5206\u8BF7\u6838\u5BF9\u3002");
+    if (books.some(b => b.descriptionSource === "ai")) notices.add("AI 生成的简介请核对后采用。");
     if (!books.length && q.doubanUrl) return { books, doubanUrl: q.doubanUrl, notice: "\u65E0\u6CD5\u6838\u5B9E\u8BE5\u7248\uFF0C\u8BF7\u6253\u5F00\u8C46\u74E3\u6761\u76EE\u6838\u5BF9\u3002" };
     notices.add(books.length ? "\u627E\u5230 " + books.length + " \u4E2A\u5019\u9009\u3002" : "\u6CA1\u6709\u53EF\u6838\u5B9E\u7684\u4E66\u76EE\uFF0C\u8BF7\u5C1D\u8BD5 ISBN \u6216\u8C46\u74E3\u6761\u76EE\u94FE\u63A5\u3002");
-    if (books.some((b) => b.suggestion)) notices.add("\u8C46\u74E3\u5EFA\u8BAE\u4EC5\u63D0\u4F9B\u4E66\u540D\u548C\u5C01\u9762\uFF0C\u7248\u672C\u5F85\u6838\u5BF9\u3002");
+    if (books.some(b => b.suggestion)) notices.add("部分候选只有搜索摘要，请核对版本。");
     if (books.some((b) => b.verified === false)) notices.add("\u8054\u7F51\u7ED3\u679C\u8BF7\u6838\u5BF9\u6765\u6E90\uFF0C\u672A\u6838\u5B9E\u7684\u8C46\u74E3\u8BC4\u5206\u7559\u7A7A\u3002");
     return { books, notice: [...notices].join(" ") };
   }
@@ -1494,11 +1624,11 @@ async function resolveBooks(env, body, manual, online2, describe) {
     if (partial) return { book: partial, confidence: "ambiguous", notice: "\u4EC5\u90E8\u5206\u4E66\u540D\u76F8\u540C\uFF0C\u8BF7\u786E\u8BA4\u4E66\u540D\u3001\u518C\u6570\u548C\u4F5C\u8005\u3002" };
     return null;
   });
-  if (body.ai === true) {
+  if (automatic) {
     const selected = matches.map((m) => m?.book).filter(Boolean);
     const extra = items.map((q, i) => draft && !matches[i] && !lists[i].length && q?.title && (q.author || q.isbn) ? draftBook(q) : null);
     const candidates = [...selected, ...extra.filter(Boolean)];
-    await Promise.all([supplementCovers(selected), fillSynopses(candidates, draft, body.requestId, notices)]);
+    await Promise.all([supplementCovers(selected.filter(needsFallbackCover)), fillSynopses(candidates, draft, body.requestId, notices)]);
     for (const [i, book2] of extra.entries()) {
       if (book2?.description) matches[i] = { book: book2, confidence: "ambiguous", notice: "\u672A\u627E\u5230\u53EF\u6838\u5B9E\u7684\u7248\u672C\uFF0C\u4EC5\u63D0\u4F9B AI \u7B80\u4ECB\u8349\u7A3F\u3002" };
     }
@@ -1605,21 +1735,20 @@ __name(book, "book");
 async function shelf(env) {
   const result = await call(env, "/shelf/sync");
   if (result.books == null && result.albums == null && !result.mp) throw failure2(message);
-  const books = entries(result.books ?? []).map((item) => book(
-    item,
-    "ebook",
-    id(item.bookId),
-    Number(item.finishReading) === 1 ? "finished" : item.readUpdateTime > 0 ? "reading" : "unread"
-  ));
+  const books = entries(result.books ?? []).map((item) => ({
+    secret: Number(item.secret) === 1, lastReadAt: metric(item.readUpdateTime) || null,
+    ...book(item, "ebook", id(item.bookId),
+      Number(item.finishReading) === 1 ? "finished" : item.readUpdateTime > 0 ? "reading" : "unread")
+  }));
   const albums = entries(result.albums ?? []).map((row) => {
     const item = row.albumInfo || {};
     const albumId = id(item.albumId);
-    return book(
-      item,
-      "audio",
-      albumId ? "album:" + albumId : "",
-      row.albumInfoExtra?.lectureReadUpdateTime > 0 ? "reading" : "unread"
-    );
+    return {
+      secret: Number(row.albumInfoExtra?.secret) === 1,
+      lastReadAt: metric(row.albumInfoExtra?.lectureReadUpdateTime) || null,
+      ...book(item, "audio", albumId ? "album:" + albumId : "",
+        row.albumInfoExtra?.lectureReadUpdateTime > 0 ? "reading" : "unread")
+    };
   });
   const hasArticles = Boolean(result.mp && Object.keys(result.mp).length);
   return {
@@ -1704,6 +1833,143 @@ async function notes(env, bookId) {
   return { notes: notes2 };
 }
 __name(notes, "notes");
+const statPeriods = ["weekly", "monthly", "annually", "overall"];
+const shelfId = /^(?:album:)?[a-zA-Z0-9_-]{1,160}$/;
+
+// The gateway omits some fields. Preserve the distinction between unavailable and zero.
+function metric(value, max = Number.MAX_SAFE_INTEGER) {
+  if (typeof value === "string" && /^\d+$/.test(value)) value = Number(value);
+  return Number.isSafeInteger(value) && value >= 0 && value <= max ? value : null;
+}
+async function storedStats(db) {
+  if (!await db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='weread_stats'").first()) return {};
+  const { results } = await db.prepare("SELECT mode,payload FROM weread_stats").all();
+  return Object.fromEntries(results.filter(row => statPeriods.includes(row.mode)).map(row => [row.mode, JSON.parse(row.payload)]));
+}
+async function syncStats(env, mode = "monthly") {
+  if (!statPeriods.includes(mode)) fail("请选择有效的统计周期。");
+  const data = await call(env, "/readdata/detail", { mode, baseTime: 0 });
+  function summary(name, unit) {
+    const row = Array.isArray(data.readStat) && data.readStat.find(item => item?.stat === name);
+    const value = text2(row?.counts).replaceAll(",", "");
+    return value.endsWith(unit) ? metric(value.slice(0, -1).trim()) : null;
+  }
+  const values = {
+    totalReadTime: metric(data.totalReadTime),
+    dayAverageReadTime: metric(data.dayAverageReadTime),
+    readDays: metric(data.readDays) ?? summary("阅读", "天"),
+    readCount: metric(data.shareInfo?.hadReadingCount) ?? summary("读过", "本"),
+    finishedCount: metric(data.shareInfo?.finishReadingCount) ?? summary("读完", "本")
+  };
+  if (Object.values(values).every(v => v === null)) throw failure2(message);
+  const stats = {mode, baseTime: metric(data.baseTime), ...values, syncedAt: new Date().toISOString()};
+  // Existing dashboard deployments can upgrade on their first successful sync.
+  await env.DB.batch([
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS weread_stats (mode TEXT PRIMARY KEY CHECK (mode IN ('weekly','monthly','annually','overall')), payload TEXT NOT NULL CHECK (json_valid(payload)))"),
+    env.DB.prepare("INSERT INTO weread_stats(mode,payload) VALUES(?,?) ON CONFLICT(mode) DO UPDATE SET payload=excluded.payload")
+      .bind(mode, JSON.stringify(stats))
+  ]);
+  return {stats};
+}
+
+function importedBook(row, metadata) {
+  const description = text2(metadata.intro || row.description).slice(0, 6000);
+  const item = asBook({
+    title: row.title.slice(0, 400), author: (row.author || text2(metadata.author)).slice(0, 500),
+    publisher: text2(metadata.publisher).slice(0, 250), publishedDate: weReadDate(metadata.publishTime),
+    isbn: normalizeISBN(label(metadata.isbn)), category: (row.category || text2(metadata.category)).slice(0, 120),
+    medium: row.medium, description, descriptionSource: "weread",
+    coverUrl: weReadCover(row.coverUrl) || weReadCover(metadata.cover), status: row.status, public: false
+  });
+  return {...item, source: "weread-shelf", externalId: row.externalId};
+}
+
+async function syncShelfBook(env, row, old, notices) {
+  const audio = row.medium === "audio";
+  const bookId = row.externalId;
+  let detail, metadata = {};
+  if (audio) {
+    const albumId = bookId.slice(6);
+    const album = await call(env, "/album/info", {albumId}).catch(() => null);
+    if (album?.albumInfoExtra && (!album.albumInfo?.albumId || id(album.albumInfo.albumId) === albumId)) {
+      detail = album.albumInfoExtra;
+      metadata = album.albumInfo || {};
+    }
+  } else {
+    const [progress, info] = await Promise.all([
+      call(env, "/book/getprogress", {bookId}).catch(() => null),
+      old ? null : call(env, "/book/info", {bookId}).catch(() => null)
+    ]);
+    if (progress?.book && (!progress.bookId || id(progress.bookId) === bookId)) detail = progress.book;
+    if (!old) {
+      if (info && id(info.bookId) === bookId) metadata = info;
+      else notices.add("部分出版信息未能获取，已保留书架资料。");
+    }
+  }
+  const progress = audio ? null : metric(detail?.progress, 100);
+  const readTime = metric(audio ? detail?.listenTime : detail?.recordReadingTime);
+  const incomplete = progress === null && readTime === null;
+  if (incomplete) {
+    notices.add("部分进度暂不可用，已有进度未覆盖。");
+    if (old) return null;
+  }
+  const item = old ? {...old} : importedBook(row, metadata);
+  const now = new Date().toISOString();
+  const previous = old?.readingStats;
+  const readingStats = {
+    progress: progress ?? previous?.progress ?? null,
+    readTime: readTime ?? previous?.readTime ?? null,
+    lastReadAt: metric(detail?.updateTime) || row.lastReadAt || previous?.lastReadAt || null,
+    syncedAt: now
+  };
+  // trackProgress describes an episode, and albumInfo.finish describes the series.
+  const finished = !audio && (row.status === "finished" || readingStats.progress === 100);
+  const started = readingStats.progress > 0 || readingStats.readTime > 0 || row.status === "reading";
+  item.status = finished ? "finished" : started ? "reading" : row.status;
+  return {...item, readingStats, updatedAt: now};
+}
+
+async function importShelf(env, {ids, updateOnly = false}) {
+  if (!Array.isArray(ids) || !ids.length || ids.length > 10 || typeof updateOnly !== "boolean" ||
+      ids.some(key => typeof key !== "string" || !shelfId.test(key))) fail("请每批选择 1 至 10 本微信读书书目。");
+  // Resolve only authenticated shelf entries. The client never supplies book metadata or publication flags.
+  const [remote, saved] = await Promise.all([shelf(env), env.DB.prepare("SELECT payload FROM books WHERE json_extract(payload,'$.source')='weread-shelf'").all()]);
+  const current = new Map(saved.results.map(({payload}) => {
+    const item = JSON.parse(payload);
+    return [item.externalId, {item, payload}];
+  }));
+  const available = new Map(remote.books.filter(b => b.title && b.externalId).map(b => [b.externalId, b]));
+  const keys = [...new Set(ids)], notices = new Set(), changes = [];
+  const resolve = async key => {
+    const row = available.get(key), previous = current.get(key);
+    if (!row || (updateOnly && !previous)) {
+      notices.add("部分书目已移出书架或不在馆内，已跳过。");
+      return null;
+    }
+    const item = await syncShelfBook(env, row, previous?.item, notices);
+    if (!item) return null;
+    const payload = JSON.stringify(item);
+    // Compare the original JSON to avoid overwriting a concurrent edit or deletion.
+    const statement = previous
+      ? env.DB.prepare("UPDATE books SET payload=? WHERE id=? AND payload=?").bind(payload, item.id, previous.payload)
+      : env.DB.prepare("INSERT INTO books(id,slug,identity,payload) VALUES(?,?,?,?) ON CONFLICT DO NOTHING")
+          .bind(item.id, item.slug, bookKey(item), payload);
+    return {statement, updating: Boolean(previous)};
+  };
+  for (let i = 0; i < keys.length; i += 3) {
+    const batch = await Promise.all(keys.slice(i, i + 3).map(resolve));
+    changes.push(...batch.filter(Boolean));
+  }
+  const results = changes.length ? await env.DB.batch(changes.map(c => c.statement)) : [];
+  let added = 0, updated = 0;
+  results.forEach((result, i) => {
+    if (!result.meta.changes) notices.add("部分记录已发生变化，请刷新后核对。");
+    else if (changes[i].updating) updated++;
+    else added++;
+  });
+  return {added, updated, skipped: ids.length - added - updated, notice: [...notices].join(" ")};
+}
+
 async function weread(action, params, env = {}) {
   if (env.WEREAD_ENABLED !== "true" || !env.WEREAD_API_KEY) {
     throw failure2("\u5FAE\u4FE1\u8BFB\u4E66\u5C1A\u672A\u542F\u7528\uFF0C\u8BF7\u5148\u6838\u5B9E\u6388\u6743\u8303\u56F4\u548C\u514D\u8D39\u6761\u4EF6\u5E76\u5B8C\u6210\u8FDE\u63A5\u3002", 503);
@@ -1711,6 +1977,10 @@ async function weread(action, params, env = {}) {
   switch (action) {
     case "shelf":
       return shelf(env);
+    case "stats":
+      return syncStats(env, params.mode);
+    case "import":
+      return importShelf(env, params);
     case "notebooks":
       return notebooks(env);
     case "notes":
@@ -1832,14 +2102,21 @@ async function handle(req, env) {
     if (allowedAssets.has(path)) return env.ASSETS.fetch(req);
     if (path === "/api/state" || path === "/api/export") {
       const [books, notes2] = await Promise.all([records(env.DB, "books"), records(env.DB, "notes")]);
-      if (path === "/api/export") return json({
-        format: 1,
-        createdAt: (new Date()).toISOString(),
-        books,
-        notes: notes2,
-        checksum: await hash(JSON.stringify({ books, notes: notes2 }))
-      });
-      const [current, liveVersion] = await Promise.all([env.PUBLIC_DB.prepare("SELECT version FROM publication WHERE id=1").first(), online()]);
+      if (path === "/api/export") {
+        const backupBooks = books.map(({readingStats, ...record}) => record);
+        return json({
+          format: 1,
+          createdAt: (new Date()).toISOString(),
+          books: backupBooks,
+          notes: notes2,
+          checksum: await hash(JSON.stringify({ books: backupBooks, notes: notes2 }))
+        });
+      }
+      const enabled = Boolean(env.WEREAD_API_KEY) && env.WEREAD_ENABLED === "true";
+      const [current, liveVersion, wereadStats] = await Promise.all([
+        env.PUBLIC_DB.prepare("SELECT version FROM publication WHERE id=1").first(), online(),
+        enabled ? storedStats(env.DB) : {}
+      ]);
       return json({
         ...user,
         books,
@@ -1848,7 +2125,7 @@ async function handle(req, env) {
         liveVersion,
         version: current?.version || "",
         ai: !!env.VISION && env.VISION_ENABLED === "true",
-        weread: !!env.WEREAD_API_KEY && env.WEREAD_ENABLED === "true"
+        weread: enabled, wereadStats
       });
     }
     if (path === "/api/preview") return json(await release(env));
@@ -1875,7 +2152,7 @@ async function handle(req, env) {
       ));
     }
     if (path === "/api/recognize") return recognize(env, body);
-    const match = path.match(/^\/api\/weread\/(shelf|notebooks|notes)$/);
+    const match = path.match(/^\/api\/weread\/(shelf|notebooks|notes|stats|import)$/);
     if (match) return json(await weread(match[1], body, env));
   }
   const item = path.match(/^\/api\/(books|notes)\/([a-z0-9_-]{1,100})$/i);
