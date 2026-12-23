@@ -77,6 +77,34 @@ footer.wrap {border-top:1px solid var(--line);justify-content:space-between;padd
 .sync-hint {display:block;margin:14px 0 0}
 .toolbar select,.options select {font-size:15px}
 #summary {border-bottom:1px solid var(--line);padding:18px 0 12px}
+#summary:has(#toggle-notes) {display:flex;align-items:center;justify-content:space-between;padding:6px 0}
+.note-book {border-bottom:1px solid var(--line)}
+.note-heading {display:flex;align-items:center;gap:22px;padding:18px 0}
+.note-heading h2 {min-width:0;flex:1}
+.note-heading .link {flex:none}
+button.note-toggle {background:none;border:0;padding:0;gap:15px;width:100%;justify-content:flex-start;text-align:left}
+.note-toggle::before {
+  content:"";flex:none;width:8px;height:8px;border:solid currentColor;border-width:0 2px 2px 0;
+  margin:0 3px;transform:rotate(-45deg);color:var(--muted)
+}
+.note-toggle[aria-expanded=true]::before {transform:rotate(45deg)}
+.note-toggle .cover {width:50px;height:70px;font-size:10px}
+.note-title {min-width:0;flex:1}
+.note-title strong {font:900 21px/1.45 var(--serif)}
+.note-title small {font-weight:400}
+.note-count {flex:none;font-size:14px;font-variant-numeric:tabular-nums;color:var(--blue);font-weight:650}
+.note-chapters {padding:0 0 10px 30px}
+.note-chapters h3 {
+  display:flex;align-items:baseline;justify-content:space-between;gap:12px;
+  font:inherit;font-weight:650;color:var(--ink);background:#f0f2f6;border-radius:5px;padding:8px 14px;margin:8px 0 0
+}
+.note-chapters h3 small {flex:none;font-weight:400;margin:0}
+.note-chapters .note {padding:10px 14px 16px;border:0}
+.note-chapters .note+.note {border-top:1px solid var(--line)}
+.note-chapters .note small {margin:0}
+.note-chapters .note .link {min-height:34px;font-size:14px}
+.note-chapters [data-manage-copy] {color:var(--muted)}
+.note-chapters blockquote,.note-chapters .prose {line-height:1.85;margin:6px 0 0}
 .empty {text-align:center;padding:clamp(40px,8vh,100px) 0}
 .empty svg {margin-bottom:16px}
 .empty p {font-size:15px;color:var(--muted);margin:10px 0 4px}
@@ -231,6 +259,16 @@ dialog .error {margin:0 24px 18px}
   .toolbar {gap:10px;margin-top:10px;grid-template-columns:1fr auto}
   .toolbar input {grid-column:1/-1}
   #note-source {grid-column:1/-1}
+  .note-heading {flex-wrap:wrap;gap:4px;padding:14px 0}
+  .note-heading h2 {flex-basis:100%}
+  .note-heading .link {margin-left:auto;min-height:36px}
+  button.note-toggle {gap:9px}
+  .note-toggle .cover {width:40px;height:58px}
+  .note-title strong {font-size:17px}
+  .note-title small {font-size:13px}
+  .note-chapters {padding-left:0}
+  .note-chapters .note {padding-inline:4px}
+  .note-chapters h3 {padding-inline:10px}
   .toolbar select,.options select {font-size:16px}
   .book {gap:0 10px}
   .open {gap:12px}

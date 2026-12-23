@@ -351,7 +351,11 @@ export function editBook(book = {}, replace, options = {}) {
   showImage(d,options.image);
   if (editing) bindDelete(d,path,`确定从馆内删除《${book.title}》？公开书目还需重新发布才能撤下。`);
   if (privateOnly) return;
-  if (options.noteKey) {
+  if (options.focusSharing) {
+    const control=$('[data-share]',d);
+    control?.focus({preventScroll:true});
+    control?.scrollIntoView({block:'center'});
+  } else if (options.noteKey) {
     const row=all('[data-remove-note]',d).find(el=>el.dataset.removeNote===options.noteKey)?.closest('.note');
     if (row) {
       row.closest('details').open=true;

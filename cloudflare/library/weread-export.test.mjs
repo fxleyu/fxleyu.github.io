@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {collectNotebooks, formatWeReadNotes, libraryNotes} from './public/reading.js';
+import {collectNotebooks, formatWeReadNotes, groupNotes, libraryNotes} from './public/reading.js';
 
 const note={
   kind:'highlight', chapter:'第一章', quote:'摘录第一行\n摘录第二行', content:'',
@@ -37,6 +37,44 @@ test('legacy imports, reading statistics, book reviews and unrelated records add
     {id:'other',source:'manual',wereadNotes:[note]}
   ];
   assert.deepEqual(libraryNotes(books,[]),[]);
+});
+
+test('note groups distinguish editions, combine sources and sort books by their latest note',()=>{
+  const paper={id:'paper',title:'同名书',medium:'paper'};
+  const ebook={id:'ebook',title:'同名书',medium:'ebook',source:'weread-shelf'};
+  const catalog=new Map([[paper.id,paper],[ebook.id,ebook]]);
+  const rows=[
+    {id:'unlinked',source:'manual',content:'随记',createdAt:'2026-05-01T00:00:00Z'},
+    {id:'paper-note',bookId:paper.id,source:'manual',chapter:'附录',content:'纸书笔记',createdAt:'2026-03-01T00:00:00Z'},
+    {id:'my-note',bookId:ebook.id,source:'manual',chapter:'附录',content:'电子书笔记',createdAt:'2026-01-01T00:00:00Z'},
+    {id:'orphan',bookId:'gone',source:'file',chapter:'',content:'失联笔记',createdAt:''},
+    {...note,bookId:ebook.id,source:'weread-shelf',chapter:'第一章'},
+    {...note,bookId:ebook.id,source:'weread-shelf',chapter:'附录',createdAt:'2026-04-01T00:00:00Z'},
+    {bookId:ebook.id,source:'weread-shelf',kind:'thought',chapter:'第一章',content:'想法',createdAt:''}
+  ];
+  const original=structuredClone(rows);
+  const groups=groupNotes(rows,catalog);
+  assert.deepEqual(groups.map(g=>g.count),[4,1,2]);
+  assert.deepEqual(groups.map(g=>g.hasCopies),[true,false,false]);
+  assert.equal(groups[0].book,ebook);
+  assert.equal(groups[1].book,paper);
+  assert.equal(groups[2].book,undefined);
+  assert.ok(groups.every(g=>g.chapters instanceof Map));
+  assert.deepEqual([...groups[0].chapters],[['附录',[2,5]],['第一章',[4,6]]]);
+  assert.deepEqual([...groups[1].chapters],[['附录',[1]]]);
+  assert.deepEqual([...groups[2].chapters],[['',[0,3]]]);
+  assert.deepEqual(rows,original);
+});
+
+test('empty results create no groups and a long notebook stays intact across the 48-row boundary',()=>{
+  const ebook={id:'long',title:'长篇'};
+  const catalog=new Map([[ebook.id,ebook]]);
+  assert.deepEqual(groupNotes([],catalog),[]);
+  const rows=Array.from({length:105},(_,i)=>({...note,bookId:ebook.id,source:'weread-shelf',key:'line-'+i}));
+  const groups=groupNotes(rows,catalog);
+  assert.equal(groups.length,1);
+  assert.equal(groups[0].count,rows.length);
+  assert.deepEqual([...groups[0].chapters],[[note.chapter,[...rows.keys()]]]);
 });
 
 test('Markdown preserves the reading order, chapters, quotations, dates and rating-only reviews',()=>{

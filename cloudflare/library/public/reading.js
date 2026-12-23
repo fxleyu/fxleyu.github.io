@@ -17,6 +17,26 @@ export function libraryNotes(books, notes) {
   return result;
 }
 
+// Keep the original row indices for edit actions. The shelf importer has
+// already ordered WeRead annotations by chapter and position in the book.
+export function groupNotes(rows, catalog) {
+  const groups=new Map();
+  rows.forEach((note,index)=>{
+    const book=catalog.get(note.bookId);
+    const id=book?.id;
+    if (!groups.has(id)) groups.set(id,{book,count:0,chapters:new Map(),latest:'',hasCopies:false});
+    const group=groups.get(id);
+    const chapter=(note.chapter||'').trim();
+    if (!group.chapters.has(chapter)) group.chapters.set(chapter,[]);
+    group.chapters.get(chapter).push(index);
+    group.count++;
+    if (note.createdAt>group.latest) group.latest=note.createdAt;
+    if (book&&note.source==='weread-shelf') group.hasCopies=true;
+  });
+  return [...groups.values()].sort((a,b)=>
+    Number(!!b.book)-Number(!!a.book)||b.latest.localeCompare(a.latest));
+}
+
 export function editNote(note = {}) {
   const path = '/api/notes/'+encodeURIComponent(note.id);
   const d = formDialog(note.id?'编辑笔记':'新建笔记',`

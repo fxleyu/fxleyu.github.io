@@ -1,11 +1,12 @@
 import { $, all, esc, join, state, statuses, media, kinds, sourceNames, safeLink, day, bindTask,
   matches, notify, api, refresh, saved, formDialog } from './common.js';
 import { editBook, openPhoto, coverPreview } from './books.js';
-import { editNote, importNotes, libraryNotes, weread, backup, readingInfo, importShelf } from './reading.js';
+import { editNote, importNotes, libraryNotes, groupNotes, weread, backup, readingInfo, importShelf } from './reading.js';
 
 const main=$('#main');
 const tabs={books:'我的藏书', notes:'阅读笔记', weread:'微信读书', backup:'数据备份', publish:'发布书架'};
 let tab, q, filter, category, visibility, noteSource, limit, sort='recent', mode='list';
+const noteExpansion=new Map();
 const camera=`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
   <path d="M2 8a2 2 0 0 1 2-2h3l2-3h6l2 3h3a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2Z"/>
   <circle cx="12" cy="13" r="4"/></svg>`;
@@ -15,6 +16,7 @@ function render() {
   const next=Object.hasOwn(tabs,key)?key:'books';
   const statsMode=next===tab && next==='weread' ? $('#stats-mode',main)?.value : undefined;
   if (next!==tab) {
+    noteExpansion.clear();
     q='';filter='';category='';visibility='';noteSource='';limit=48;tab=next;
     window.scrollTo(0,0);
   }
@@ -69,7 +71,7 @@ function library(books) {
         ${categories.map(c=>`<option ${c===category?'selected':''}>${esc(c)}</option>`).join('')}</select>
       <select aria-label="公开范围" id="visibility"><option value="">全部范围</option><option value="own">仅自己可见</option><option value="share">列入下次发布</option></select></div>
       <div class="aside-note"><p>${state.books.filter(b=>b.public).length} 本列入下次发布</p><a href="#publish">预览公开书架 →</a></div>`:
-      '<p class="aside-note">这里汇总馆内笔记和已同步的微信读书划线、章节想法。可按书管理微信笔记的公开范围，或前往<a href="#weread">微信读书</a>导出原始笔记。</p>'}
+      '<p class="aside-note">笔记按书归类，最近有笔记的书排在前面。可在<a href="#weread">微信读书</a>导出原始笔记。</p>'}
     </aside>
     <section>
       <div class="toolbar">
@@ -100,43 +102,48 @@ function library(books) {
       $('span',button).textContent=matchesSearch.filter(n=>predicate(n,button.dataset.filter)).length;
     }
     const rows=filter?matchesSearch.filter(item=>predicate(item,filter)):matchesSearch;
-    if (!books||sort==='recent') rows.sort((a,b)=>a.source==='history'?(b.source==='history'?0:1):b.source==='history'?-1:(b.createdAt||'').localeCompare(a.createdAt||''));
+    if (books&&sort==='recent') rows.sort((a,b)=>a.source==='history'?(b.source==='history'?0:1):b.source==='history'?-1:(b.createdAt||'').localeCompare(a.createdAt||''));
     if (books&&sort==='rating') rows.sort((a,b)=>(b.doubanRating??-1)-(a.doubanRating??-1));
     if (books&&sort==='title') rows.sort((a,b)=>a.title.localeCompare(b.title,'zh-CN'));
-    $('#summary').textContent=`共 ${rows.length} ${books?'本':'条'}${data.length!==rows.length?'　/　全部 '+data.length:''}`;
+    const groups=books?null:groupNotes(rows,catalog);
+    const linked=groups?.filter(g=>g.book).length;
+    const heading=linked?`${linked} 本书 · `:'';
+    $('#summary').textContent=`${heading}共 ${rows.length} ${books?'本':'条'}${data.length!==rows.length?'　/　全部 '+data.length:''}`;
     const box=$('#rows');
     box.className=(books&&mode==='grid'&&rows.length)?'grid':'';
-    box.innerHTML=rows.length
-      ?rows.slice(0,limit).map((item,i)=>books?bookCard(item,i):noteCard(item,i,catalog)).join('')
-      :data.length?'<div class="empty"><h2>没有匹配项</h2><button id="clear">重置筛选</button></div>'
-      :empty(books);
-    if ($('#clear')) $('#clear').onclick=()=>{q=category=filter=visibility=noteSource='';render();};
+    if (!rows.length) box.innerHTML=data.length
+      ?'<div class="empty"><h2>没有匹配项</h2><button id="clear">重置筛选</button></div>':empty(books);
+    else if (books) box.innerHTML=rows.slice(0,limit).map(bookCard).join('');
+    else showNoteGroups(box,groups,rows);
+    if ($('#clear')) $('#clear').onclick=()=>{q=category=filter=visibility=noteSource='';noteExpansion.clear();render();};
     if ($('#start')) $('#start').onclick=()=>books?editBook():editNote();
     for (const img of all('.cover img',box)) {
       img.onerror=()=>img.remove();
       img.src=img.dataset.src;
     }
-    for (const b of all('[data-edit]',box)) b.onclick=()=>books?editBook(rows[b.dataset.edit]):editNote(rows[b.dataset.edit]);
-    for (const b of all('[data-manage-copy]',box)) b.onclick=()=>{
-      const note=rows[b.dataset.manageCopy];
-      editBook(catalog.get(note.bookId),null,{noteKey:note.key});
-    };
+    $('#more').hidden=limit>=(groups||rows).length;
+    if (!books) return;
+    for (const b of all('[data-edit]',box)) b.onclick=()=>editBook(rows[b.dataset.edit]);
     for (const b of all('[data-add-note]',box)) b.onclick=()=>editNote({bookId:rows[b.dataset.addNote].id});
     for (const b of all('[data-progress]',box)) {
       const id=rows[b.dataset.progress].externalId;
       bindTask(b.closest('.book'),'[data-progress]',()=>importShelf([id],true),'更新中…');
     }
-    $('#more').hidden=limit>=rows.length;
+  }
+  function refilter() {
+    limit=48;
+    noteExpansion.clear();
+    update();
   }
   for (const el of all('[data-filter]')) el.onclick=()=>{
-    filter=el.dataset.filter;limit=48;
+    filter=el.dataset.filter;
     for (const button of all('[data-filter]')) button.setAttribute('aria-pressed',String(button===el));
-    update();
+    refilter();
   };
-  $('input[type=search]',main).oninput=e=>{q=e.target.value;limit=48;update();};
+  $('input[type=search]',main).oninput=e=>{q=e.target.value;refilter();};
   if (hasCopies) {
     $('#note-source').value=noteSource;
-    $('#note-source').onchange=e=>{noteSource=e.target.value;limit=48;update();};
+    $('#note-source').onchange=e=>{noteSource=e.target.value;refilter();};
   }
   if (books) {
     $('#visibility').value=visibility;
@@ -149,13 +156,15 @@ function library(books) {
   $('#more').onclick=()=>{limit+=48;update();};
   update();
 }
-function bookCard(b,i) {
+function bookCover(b) {
   const cover=coverPreview(b.coverUrl);
   const image=cover?`<img alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" data-src="${esc(cover)}">`:'';
-
+  return `<span class="cover c${(b.title?.codePointAt(0)||0)%5}" aria-hidden="true"><span>${esc(b.title)}</span>${image}</span>`;
+}
+function bookCard(b,i) {
   return `<article class="book">
     <button data-edit="${i}" class="open" aria-label="编辑 ${esc(b.title)}">
-      <span class="cover c${(b.title?.codePointAt(0)||0)%5}" aria-hidden="true"><span>${esc(b.title)}</span>${image}</span>
+      ${bookCover(b)}
       <span class="info"><strong>${esc(b.title)}</strong>
         <small>${join([b.author,b.publisher,b.publishedDate])}</small>
         <small>${join([statuses[b.status],b.category,media[b.medium],b.location,
@@ -174,20 +183,76 @@ function bookCard(b,i) {
         ?`<button class="link" data-progress="${i}" aria-label="更新《${esc(b.title)}》的微信读书进度">更新进度</button>`:''}</div>
     </article>`;
 }
-function noteCard(n,i,catalog) {
+function showNoteGroups(box,groups,rows) {
+  // Page by book, not by entry. Only render the chapters of expanded books.
+  box.innerHTML=groups.slice(0,limit).map(({book,count,hasCopies},i)=>`
+    <section class="note-book">
+      <div class="note-heading">
+        <h2><button class="note-toggle" aria-controls="chapters-${i}">
+          ${book?bookCover(book):''}
+          <span class="note-title"><strong>${esc(book?.title||'未关联图书')}</strong>
+            ${book?`<small>${join([book.author,media[book.medium],book.publisher])}</small>`:''}
+          </span><span class="note-count">${count} 条</span>
+        </button></h2>
+        ${hasCopies?'<button class="link" data-manage-sharing>管理微信笔记</button>':''}
+      </div>
+      <div id="chapters-${i}" class="note-chapters" hidden></div>
+    </section>`).join('');
+  const toggles=all('.note-book',box).map((section,i)=>{
+    const {book,chapters}=groups[i];
+    const toggle=$('.note-toggle',section), body=$('.note-chapters',section);
+    function expand(open) {
+      toggle.setAttribute('aria-expanded',String(open));
+      body.hidden=!open;
+      if (!open||body.childElementCount) return;
+      body.innerHTML=[...chapters].map(([chapter,indices])=>`
+        ${chapter||chapters.size>1?`<h3>${esc(chapter||'未标注章节')}<small>${indices.length} 条</small></h3>`:''}
+        ${indices.map(index=>noteCard(rows[index],index,book)).join('')}`).join('');
+    }
+    function setOpen(open) {
+      noteExpansion.set(book?.id,open);
+      expand(open);
+    }
+    section.onclick=e=>{
+      const button=e.target.closest('button');
+      if (!button) return;
+      if (button===toggle) { setOpen(body.hidden); updateAll(); }
+      else if (button.hasAttribute('data-manage-sharing')) editBook(book,null,{focusSharing:true});
+      else if (button.hasAttribute('data-edit')) editNote(rows[button.dataset.edit]);
+      else if (button.hasAttribute('data-manage-copy'))
+        editBook(book,null,{noteKey:rows[button.dataset.manageCopy].key});
+    };
+    expand(noteExpansion.get(book?.id)??(groups.length===1||!!q));
+    return {body,setOpen};
+  });
+  const summary=$('#summary');
+  function updateAll() {
+    const button=$('#toggle-notes',summary);
+    if (!button) return;
+    const open=toggles.some(item=>item.body.hidden);
+    button.textContent=open?'全部展开':'全部收起';
+    button.onclick=()=>{toggles.forEach(item=>item.setOpen(open));updateAll();};
+  }
+  if (toggles.length>1) {
+    summary.insertAdjacentHTML('beforeend','<button id="toggle-notes" class="link"></button>');
+    updateAll();
+  }
+}
+function noteCard(n,i,book) {
   const url=safeLink(n.sourceUrl,true);
-  const book=catalog.get(n.bookId), title=book?.title;
   const synced=n.source==='weread-shelf';
   const visible=book?.public&&book.wereadSharing?.[n.kind==='highlight'?'highlights':'thoughts'];
-  return `<article class="note"><div class="split">
-    <h2>${esc(n.title||title||kinds[n.kind]||'笔记')}</h2>
-    ${synced?`<button class="link" data-manage-copy="${i}">管理微信笔记</button>`:
-      `<button class="link" data-edit="${i}">编辑</button>`}</div>
-    <small>${join([n.title&&n.title!==title?title:'',n.chapter,kinds[n.kind],sourceNames[n.source],day(n.createdAt),
-      synced?(visible?'列入下次发布':'仅自己可见'):''])}</small>
+  return `<article class="note">
+    ${n.title&&n.title!==book?.title?`<strong>${esc(n.title)}</strong>`:''}
+    <div class="split">
+      <small>${join([kinds[n.kind],sourceNames[n.source],day(n.createdAt),
+        synced?(visible?'列入下次发布':'仅自己可见'):''])}</small>
+      ${synced?`<button class="link" data-manage-copy="${i}" title="在藏书中定位这条微信笔记">定位</button>`:
+        `<button class="link" data-edit="${i}">编辑</button>`}
+    </div>
     ${n.quote?`<blockquote>${esc(n.quote)}</blockquote>`:''}${n.content?`<p class="prose">${esc(n.content)}</p>`:''}
-    <div class="split"><small>${(n.tags||[]).map(t=>'#'+esc(t)).join('　')}</small>
-    ${url?`<a href="${esc(url)}" target="_blank" rel="noreferrer">查看原文 ↗</a>`:''}</div></article>`;
+    ${n.tags?.length||url?`<div class="split"><small>${(n.tags||[]).map(t=>'#'+esc(t)).join('　')}</small>
+    ${url?`<a href="${esc(url)}" target="_blank" rel="noreferrer">查看原文 ↗</a>`:''}</div>`:''}</article>`;
 }
 function empty(books) {
   return `<div class="empty">
