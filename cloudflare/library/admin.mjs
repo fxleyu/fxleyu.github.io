@@ -1748,9 +1748,9 @@ function book(item, medium, externalId, status) {
   return {
     title: text2(item.title || item.name),
     author: text2(item.author || item.authorName),
-    publisher: "",
-    publishedDate: "",
-    isbn: "",
+    publisher: text2(item.publisher),
+    publishedDate: weReadDate(item.publishTime),
+    isbn: normalizeISBN(label(item.isbn)),
     category: text2(item.category),
     status,
     description: text2(item.intro),
@@ -1802,20 +1802,24 @@ async function notebooks(env) {
     "lastSort",
     (result) => result.books.at(-1)?.sort
   );
-  const books = rows.map((row) => {
+  const books = [], seen = new Set();
+  for (const row of rows) {
     const value = row.book || {};
+    const bookId = id(row.bookId) || id(value.bookId);
+    if (bookId && seen.has(bookId)) continue;
+    if (bookId) seen.add(bookId);
     const highlightCount = count(row.noteCount);
     const reviewCount = count(row.reviewCount);
     const bookmarkCount = count(row.bookmarkCount);
-    return {
-      ...book(value, "ebook", id(row.bookId || value.bookId), Number(row.markedStatus) === 1 ? "finished" : "reading"),
+    books.push({
+      ...book(value, "ebook", bookId, Number(row.markedStatus) === 1 ? "finished" : "reading"),
       sourceUrl: readerLink(row, value),
       highlightCount,
       reviewCount,
       bookmarkCount,
       totalNoteCount: highlightCount + reviewCount + bookmarkCount
-    };
-  });
+    });
+  }
   return { books, total: books.length };
 }
 __name(notebooks, "notebooks");
@@ -1832,38 +1836,59 @@ async function notes(env, bookId) {
       (result) => result.synckey
     )
   ]);
-  const chapters = new Map(entries(marks.chapters ?? []).map((row) => [id(row.chapterUid), row]));
-  const notes2 = [];
-  const known = new Set();
+  // Only consume the owner's highlights and "mine" reviews for this request.
+  // Never flatten comments, quoted reviews or other users' popular highlights.
+  function matchesBook(row) {
+    return [row.bookId, row.bookid, row.book?.bookId].every(value => value == null || id(value) === bookId);
+  }
+  if (!matchesBook(marks)) throw failure2(message);
+  const chapters = new Map();
+  for (const [index,row] of entries(marks.chapters ?? []).entries()) {
+    const uid = id(row.chapterUid);
+    if (uid && matchesBook(row)) chapters.set(uid, {row, index:metric(row.chapterIdx) ?? index});
+  }
+  const ordered = [], known = new Set();
   function add(item, kind, remoteId, content, quote) {
-    if (!content && !quote) return;
+    const star = kind === "thought" ? metric(item.star, 5) : null;
+    if (!content && !quote && star === null) return;
     const externalId = remoteId ? [bookId, kind, remoteId].join(":") : "";
-    if (externalId && known.has(externalId)) return;
-    if (externalId) known.add(externalId);
     const chapter = chapters.get(id(item.chapterUid));
-    notes2.push({
+    const chapterName = text2(item.chapterName) || text2(chapter?.row.title);
+    const timestamp = metric(item.createTime, 253402300799);
+    const chapterIdx = metric(item.chapterIdx) ?? chapter?.index ?? Number.MAX_SAFE_INTEGER;
+    const start = metric(text2(item.range).match(/^(\d+)(?:-|$)/)?.[1]) ?? Number.MAX_SAFE_INTEGER;
+    const key = externalId || JSON.stringify([kind, item.chapterUid, chapterIdx, chapterName, item.range, timestamp, content, quote, star]);
+    if (known.has(key)) return;
+    known.add(key);
+    const note = {
       title: text2(marks.book?.title),
       content,
       quote,
-      chapter: text2(item.chapterName) || text2(chapter?.title),
+      chapter: chapterName,
+      createdAt: timestamp ? new Date(timestamp * 1000).toISOString() : "",
+      star,
       tags: [],
       externalId,
-      sourceUrl: readerLink(item, chapter, marks.book),
+      sourceUrl: readerLink(item, chapter?.row, marks.book),
       kind,
       source: "weread"
-    });
+    };
+    ordered.push({chapterIdx, start, note});
   }
   __name(add, "add");
   for (const entry of entries(marks.updated)) {
-    if (Number(entry.type ?? 1) !== 1) continue;
+    if (Number(entry.type ?? 1) !== 1 || !matchesBook(entry)) continue;
     add(entry, "highlight", id(entry.bookmarkId), "", text2(entry.markText));
   }
   for (const row of reviews) {
+    if (!matchesBook(row)) continue;
     const entry = row.review;
-    if (!entry) throw failure2(message);
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) throw failure2(message);
+    if (!matchesBook(entry)) continue;
     add(entry, "thought", id(entry.reviewId), text2(entry.content), text2(entry.abstract));
   }
-  return { notes: notes2 };
+  ordered.sort((a,b) => a.chapterIdx - b.chapterIdx || a.start - b.start);
+  return { notes: ordered.map(row => row.note) };
 }
 __name(notes, "notes");
 const statPeriods = ["weekly", "monthly", "annually", "overall"];
@@ -1905,19 +1930,107 @@ async function syncStats(env, mode = "monthly") {
   return {stats};
 }
 
-function importedBook(row, metadata) {
+function shelfFields(row, metadata) {
   const description = text2(metadata.intro || row.description).slice(0, 6000);
-  const item = asBook({
-    title: row.title.slice(0, 400), author: (row.author || text2(metadata.author)).slice(0, 500),
-    publisher: text2(metadata.publisher).slice(0, 250), publishedDate: weReadDate(metadata.publishTime),
-    isbn: normalizeISBN(label(metadata.isbn)), category: (row.category || text2(metadata.category)).slice(0, 120),
-    medium: row.medium, description, descriptionSource: "weread",
-    coverUrl: weReadCover(row.coverUrl) || weReadCover(metadata.cover), status: row.status, public: false
-  });
-  return {...item, source: "weread-shelf", externalId: row.externalId};
+  return {
+    author: (row.author || text2(metadata.author)).slice(0, 500),
+    publisher: (text2(metadata.publisher) || row.publisher).slice(0, 250),
+    publishedDate: weReadDate(metadata.publishTime) || row.publishedDate,
+    isbn: normalizeISBN(label(metadata.isbn)) || row.isbn,
+    category: (row.category || text2(metadata.category)).slice(0, 120),
+    description, descriptionSource: "weread",
+    coverUrl: weReadCover(row.coverUrl) || weReadCover(metadata.cover)
+  };
 }
 
-async function syncShelfBook(env, row, old, notices) {
+const shelfYear = value => string(value).match(/^\d{4}/)?.[0];
+function matchesShelfEdition(item, entry) {
+  if (authorMatch(authors(item.author), authors(entry.author)) !== 2) return false;
+  const title = compareTitles(titleParts(item.title), titleParts(entry.title), false);
+  if (!title || title.missing || title.rank !== 3) return false;
+  const publishers = item.publisher && entry.publisher;
+  const year = shelfYear(item.publishedDate), other = shelfYear(entry.publishedDate);
+  if (publishers && text(item.publisher) !== text(entry.publisher)) return false;
+  if (year && other && year !== other) return false;
+  return Boolean(publishers || (year && other));
+}
+
+// Only the selected edition's identifier or public title goes to Douban. Bound
+// extra requests per import batch and stop on throttling or an unreadable page.
+function shelfCatalog(notices) {
+  const memo = new Map();
+  let remaining = 20, stopped = false;
+  function unavailable() {
+    stopped = true;
+    notices.add("豆瓣暂不可用，已保留微信读书资料，可稍后重新勾选补全。");
+  }
+  function request(key, load) {
+    if (memo.has(key)) return memo.get(key);
+    if (stopped) return null;
+    if (!remaining) {
+      notices.add("部分书目尚未核对，可分批重新勾选补全。");
+      return null;
+    }
+    remaining--;
+    const promise = load().catch(() => { unavailable(); return null; });
+    memo.set(key, promise);
+    return promise;
+  }
+  const detail = url => request(url, () => subject(url, unavailable));
+  return async (item, row) => {
+    if (item.doubanUrl) {
+      const entry = await detail(item.doubanUrl);
+      return entry && (!item.isbn || entry.isbn === item.isbn) ? entry : null;
+    }
+    if (item.isbn) {
+      const isbn = item.isbn;
+      let choices = await request("isbn:" + isbn, () => byISBN(isbn));
+      if (choices && !choices.length) choices = await request("suggest:" + isbn, () => suggestions({isbn}));
+      for (const hit of (choices || []).slice(0, 2)) {
+        const entry = await detail(hit.doubanUrl);
+        if (entry?.isbn === isbn) return entry;
+      }
+      return null;
+    }
+    if (row.secret || row.medium !== "ebook" || !item.author ||
+        !(item.publisher || shelfYear(item.publishedDate)) || row.title.length > 256 ||
+        /[\x00-\x1f]|:\/\//.test(row.title)) return null;
+    const choices = await request("title:" + row.title, () => suggestions({title:row.title}));
+    const titles = (choices || []).filter(hit => {
+      const match = compareTitles(titleParts(item.title), titleParts(hit.title), false);
+      return match && !match.missing && match.rank === 3;
+    });
+    // A suggested title isn't proof of an edition. Inspect every plausible
+    // detail page or leave the entry to the owner for manual confirmation.
+    if (!titles.length || titles.length > 3) return null;
+    let matched = null;
+    for (const hit of titles) {
+      const entry = await detail(hit.doubanUrl);
+      if (!entry) return null;
+      if (!matchesShelfEdition(item, entry)) continue;
+      if (matched) return null;
+      matched = entry;
+    }
+    return matched;
+  };
+}
+
+function fillShelfFields(item, fields) {
+  const extra = {};
+  for (const [key, limit] of Object.entries({author:500, publisher:250, publishedDate:80, category:120,
+    isbn:13, description:6000, coverUrl:1200, doubanUrl:250})) {
+    const value = string(fields[key]);
+    if (!item[key] && value && !value.includes("\0")) extra[key] = value.slice(0, limit);
+  }
+  if (extra.description) extra.descriptionSource = fields.descriptionSource;
+  if (item.doubanRating == null && fields.doubanRating != null && fields.doubanUrl && fields.ratingUpdatedAt) {
+    extra.doubanRating = fields.doubanRating;
+    extra.ratingUpdatedAt = fields.ratingUpdatedAt;
+  }
+  return Object.keys(extra).length ? {...item, ...extra} : item;
+}
+
+async function syncShelfBook(env, row, old, notices, catalog) {
   const audio = row.medium === "audio";
   const bookId = row.externalId;
   let detail, metadata = {};
@@ -1931,23 +2044,41 @@ async function syncShelfBook(env, row, old, notices) {
   } else {
     const [progress, info] = await Promise.all([
       call(env, "/book/getprogress", {bookId}).catch(() => null),
-      old ? null : call(env, "/book/info", {bookId}).catch(() => null)
+      old && !catalog ? null : call(env, "/book/info", {bookId}).catch(() => null)
     ]);
     if (progress?.book && (!progress.bookId || id(progress.bookId) === bookId)) detail = progress.book;
-    if (!old) {
+    if (!old || catalog) {
       if (info && id(info.bookId) === bookId) metadata = info;
       else notices.add("部分出版信息未能获取，已保留书架资料。");
     }
   }
+  const fields = shelfFields(row, metadata);
+  let item = old;
+  if (!old) {
+    const book = asBook({...fields, title:row.title.slice(0, 400), medium:row.medium, status:row.status, public:false});
+    item = {...book, source:"weread-shelf", externalId:row.externalId};
+  } else if (catalog && !old.doubanUrl && !(old.isbn && fields.isbn && old.isbn !== fields.isbn)) {
+    item = fillShelfFields(old, fields);
+  }
+  const beforeDouban = item;
+  if (catalog && (item.doubanRating == null || !item.isbn || !item.author || !item.publisher ||
+      !item.publishedDate || !item.coverUrl || !item.description)) {
+    const entry = await catalog(item, row);
+    if (entry) item = fillShelfFields(item, entry);
+    else if (item.doubanRating == null && !notices.size) notices.add("部分书目未核实豆瓣版本，未填写评分。");
+  }
+  const rated = beforeDouban.doubanRating == null && item.doubanRating != null;
+  // An existing Douban link pins an edition, even if the owner left ISBN blank.
+  if (catalog && old?.doubanUrl && item.isbn && item.isbn === fields.isbn) item = fillShelfFields(item, fields);
+  const enriched = item !== (old || beforeDouban);
   const progress = audio ? null : metric(detail?.progress, 100);
   const readTime = metric(audio ? detail?.listenTime : detail?.recordReadingTime);
   const incomplete = progress === null && readTime === null;
+  const now = new Date().toISOString();
   if (incomplete) {
     notices.add("部分进度暂不可用，已有进度未覆盖。");
-    if (old) return null;
+    if (old) return item === old ? null : {item:{...item, updatedAt:now}, enriched, rated};
   }
-  const item = old ? {...old} : importedBook(row, metadata);
-  const now = new Date().toISOString();
   const previous = old?.readingStats;
   const readingStats = {
     progress: progress ?? previous?.progress ?? null,
@@ -1958,12 +2089,12 @@ async function syncShelfBook(env, row, old, notices) {
   // trackProgress describes an episode, and albumInfo.finish describes the series.
   const finished = !audio && (row.status === "finished" || readingStats.progress === 100);
   const started = readingStats.progress > 0 || readingStats.readTime > 0 || row.status === "reading";
-  item.status = finished ? "finished" : started ? "reading" : row.status;
-  return {...item, readingStats, updatedAt: now};
+  const status = finished ? "finished" : started ? "reading" : row.status;
+  return {item:{...item, status, readingStats, updatedAt:now}, enriched, rated};
 }
 
-async function importShelf(env, {ids, updateOnly = false}) {
-  if (!Array.isArray(ids) || !ids.length || ids.length > 10 || typeof updateOnly !== "boolean" ||
+async function importShelf(env, {ids, updateOnly = false, enrich = !updateOnly}) {
+  if (!Array.isArray(ids) || !ids.length || ids.length > 10 || typeof updateOnly !== "boolean" || typeof enrich !== "boolean" ||
       ids.some(key => typeof key !== "string" || !shelfId.test(key))) fail("请每批选择 1 至 10 本微信读书书目。");
   // Resolve only authenticated shelf entries. The client never supplies book metadata or publication flags.
   const [remote, saved] = await Promise.all([shelf(env), env.DB.prepare("SELECT payload FROM books WHERE json_extract(payload,'$.source')='weread-shelf'").all()]);
@@ -1973,34 +2104,41 @@ async function importShelf(env, {ids, updateOnly = false}) {
   }));
   const available = new Map(remote.books.filter(b => b.title && b.externalId).map(b => [b.externalId, b]));
   const keys = [...new Set(ids)], notices = new Set(), changes = [];
+  const catalog = enrich ? shelfCatalog(notices) : null;
   const resolve = async key => {
     const row = available.get(key), previous = current.get(key);
     if (!row || (updateOnly && !previous)) {
       notices.add("部分书目已移出书架或不在馆内，已跳过。");
       return null;
     }
-    const item = await syncShelfBook(env, row, previous?.item, notices);
-    if (!item) return null;
+    const change = await syncShelfBook(env, row, previous?.item, notices, catalog);
+    if (!change) return null;
+    const {item, enriched, rated} = change;
     const payload = JSON.stringify(item);
     // Compare the original JSON to avoid overwriting a concurrent edit or deletion.
     const statement = previous
       ? env.DB.prepare("UPDATE books SET payload=? WHERE id=? AND payload=?").bind(payload, item.id, previous.payload)
       : env.DB.prepare("INSERT INTO books(id,slug,identity,payload) VALUES(?,?,?,?) ON CONFLICT DO NOTHING")
           .bind(item.id, item.slug, bookKey(item), payload);
-    return {statement, updating: Boolean(previous)};
+    return {statement, updating: Boolean(previous), enriched, rated};
   };
   for (let i = 0; i < keys.length; i += 3) {
     const batch = await Promise.all(keys.slice(i, i + 3).map(resolve));
     changes.push(...batch.filter(Boolean));
   }
   const results = changes.length ? await env.DB.batch(changes.map(c => c.statement)) : [];
-  let added = 0, updated = 0;
+  let added = 0, updated = 0, enriched = 0, rated = 0;
   results.forEach((result, i) => {
-    if (!result.meta.changes) notices.add("部分记录已发生变化，请刷新后核对。");
-    else if (changes[i].updating) updated++;
+    if (!result.meta.changes) {
+      notices.add("部分记录已发生变化，请刷新后核对。");
+      return;
+    }
+    if (changes[i].enriched) enriched++;
+    if (changes[i].rated) rated++;
+    if (changes[i].updating) updated++;
     else added++;
   });
-  return {added, updated, skipped: ids.length - added - updated, notice: [...notices].join(" ")};
+  return {added, updated, enriched, rated, skipped: ids.length - added - updated, notice: [...notices].join(" ")};
 }
 
 async function weread(action, params, env = {}) {

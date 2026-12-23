@@ -1,0 +1,89 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {collectNotebooks, formatWeReadNotes} from './public/reading.js';
+
+const note={
+  kind:'highlight', chapter:'第一章', quote:'摘录第一行\n摘录第二行', content:'',
+  createdAt:'2026-01-02T03:04:05.000Z', sourceUrl:'weread://reading?bookId=12&chapterUid=3',
+  externalId:'private-id', extra:'private-field'
+};
+const book={
+  title:'书名', author:'作者甲', externalId:'private-id', bookmarkCount:2, csrf:'private-field',
+  sourceUrl:'https://weread.qq.com/web/reader/abc?token=demo#private-fragment',
+  notes:[note,{kind:'thought',chapter:'第一章',quote:'引用',content:'我的想法'},
+    {kind:'thought',chapter:'第二章',content:'另一段想法'}, {kind:'thought',star:0}]
+};
+
+test('Markdown preserves the reading order, chapters, quotations, dates and rating-only reviews',()=>{
+  const md=formatWeReadNotes([book,{title:'另一本书',bookmarkCount:1,notes:[]}],'markdown');
+  assert.match(md,/## 书名[\s\S]+作者甲[\s\S]+书签 2 个（仅计数）/);
+  assert.equal(md.match(/### 第一章/g).length,1);
+  assert.match(md,/#### 划线 · 2026-01-02 11:04\n\n> 摘录第一行\n> 摘录第二行/);
+  assert.match(md,/#### 想法\n\n> 引用\n\n我的想法[\s\S]+### 第二章[\s\S]+另一段想法[\s\S]+0 \/ 5 星[\s\S]+## 另一本书/);
+  assert.match(md,/\[查看原文\]\(weread:\/\/reading\?bookId=12&chapterUid=3\)/);
+  assert.doesNotMatch(md,/private-|undefined|Invalid Date/);
+});
+
+test('JSON exports only the selected notebook fields, not credentials or private source records',()=>{
+  const data=JSON.parse(formatWeReadNotes([book],'json'));
+  assert.equal(data.format,'weread-notes-v1');
+  const [b]=data.books;
+  assert.deepEqual(Object.keys(b).sort(),['author','bookmarkCount','notes','sourceUrl','title']);
+  assert.equal(b.sourceUrl,'https://weread.qq.com/web/reader/abc');
+  assert.deepEqual(b.notes[0],{
+    kind:'highlight',chapter:'第一章',content:'',quote:note.quote,star:null,
+    createdAt:note.createdAt,sourceUrl:note.sourceUrl
+  });
+  assert.equal(b.notes.at(-1).star,0);
+  assert.doesNotMatch(JSON.stringify(data),/private-/);
+});
+
+test('untrusted HTML, Markdown images, unsafe links and credential-bearing URLs stay inert',()=>{
+  const text='<img src="bad">\n![remote](https://example.org/image)\n# injected heading';
+  const links=['javascript:alert(1)','data:text/html,abc','https://weread.qq.com.evil.test/abc',
+    'https://example@weread.qq.com/abc','weread://unknown?b=1','https://other.test/'];
+  const books=[{...book,title:text,author:text,notes:links.map(sourceUrl=>({...note,chapter:text,content:text,quote:text,sourceUrl}))}];
+  const md=formatWeReadNotes(books,'markdown');
+  assert.doesNotMatch(md,/<img|!\[remote\]|\n# injected|\[查看原文\]/);
+  assert.match(md,/&lt;img/);
+  assert.ok(JSON.parse(formatWeReadNotes(books,'json')).books[0].notes.every(n=>!n.sourceUrl&&n.content===text));
+});
+
+test('empty selections do not create a file, bookmark-only entries keep their count',()=>{
+  for (const list of [[],[{title:'No notes',notes:[],bookmarkCount:0}]]) {
+    assert.throws(()=>formatWeReadNotes(list,'markdown'),/没有可导出/);
+  }
+  const md=formatWeReadNotes([{title:'书签',notes:[],bookmarkCount:1}],'markdown');
+  assert.match(md,/笔记 0 条 · 书签 1 个（仅计数）/);
+  assert.throws(()=>formatWeReadNotes([{...book,notes:null}],'json'),/不完整/);
+});
+
+test('batch reads run sequentially and retry without rereading successful books',async()=>{
+  const books=['a','b','c'].map(externalId=>({externalId,title:externalId}));
+  const calls=[];
+  const options={cache:new Map(),signal:new AbortController().signal,load:async id=>{
+    calls.push(id);
+    if (calls.length===2) throw Error('failed');
+    return {notes:[note]};
+  }};
+  await assert.rejects(collectNotebooks(books,options),/《b》.*1 \/ 3.*failed.*暂未下载/);
+  assert.deepEqual(calls,['a','b']);
+  const result=await collectNotebooks(books,options);
+  assert.deepEqual(result.map(b=>b.title),['a','b','c']);
+  assert.deepEqual(calls,['a','b','b','c']);
+});
+
+test('closing during a request discards late results and stops further reads',async()=>{
+  const controller=new AbortController(), cache=new Map(), calls=[];
+  await assert.rejects(collectNotebooks([book,{externalId:'next'}],{
+    signal:controller.signal,cache,
+    load:async(id,signal)=>{
+      assert.equal(signal,controller.signal);
+      calls.push(id);
+      controller.abort();
+      return {notes:[note]};
+    }
+  }),{name:'AbortError'});
+  assert.deepEqual(calls,[book.externalId]);
+  assert.equal(cache.size,0);
+});

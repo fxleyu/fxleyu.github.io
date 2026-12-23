@@ -36,7 +36,7 @@ export function parseNotes(text, format = 'auto') {
     if (!Array.isArray(list)) throw Error('请选择 JSON 数组或包含 notes 数组的文件。');
     return list.map(n=>{
       if (typeof n==='string') n={content:n};
-      if (n?.source==='weread') throw Error('微信读书记录仅限按需查看，请从文件中移除。');
+      if (n?.source==='weread') throw Error('微信读书笔记支持单独导出，不支持导入馆内。请从文件中移除。');
       if (!n || ![n.content,n.quote,n.text].some(v=>typeof v==='string'&&v.trim())) throw Error('有记录缺少有效的 content、text 或 quote 字段。');
       return {title:n.title||n.bookTitle||'',chapter:n.chapter||'',kind:Object.hasOwn(kinds,n.kind)?n.kind:'note',
         quote:n.quote||'',content:n.content||n.text||'',tags:Array.isArray(n.tags)?n.tags:[],sourceUrl:n.sourceUrl||'',
@@ -185,7 +185,7 @@ export function weread(root,mode='monthly') {
   </section>
   <section class="plain weread-shelf">
     <h2>微信书架</h2>
-    <p>${state.weread?'勾选电子书或有声书，导入「我的藏书」。新书默认仅自己可见。':'连接未启用。请先核对微信读书授权并在管理服务配置连接。'}</p>
+    <p>${state.weread?'勾选电子书或有声书导入「我的藏书」，自动补充缺少的书目信息和豆瓣评分。新书默认仅自己可见。已导入的书也可以重新勾选补全。':'连接未启用。请先核对微信读书授权并在管理服务配置连接。'}</p>
     <div class="actions">
       <button class="primary" id="shelf" ${disabled}>读取书架</button>
       ${imported.length?`<button id="sync-books" ${disabled}>更新全部进度（${imported.length} 本）</button>`:''}
@@ -195,7 +195,7 @@ export function weread(root,mode='monthly') {
   </section>
   <section class="plain weread-notes">
     <h2>微信笔记本</h2>
-    <p>划线和想法仅限在线查看，不导入、不公开、不备份。</p>
+    <p>按书查看划线和想法，或勾选多本导出为 Markdown 或 JSON。书签仅提供数量。文件下载到本机，不写入书库，也不随书公开。</p>
     <button id="notebooks" ${disabled}>读取笔记本</button>
     <div class="error" role="alert" hidden></div>
   </section>`);
@@ -230,7 +230,7 @@ function download(name,content,type) {
 export function backup(root) {
   root.insertAdjacentHTML('beforeend',`<section class="plain">
     <h2>备份个人数据</h2>
-    <p>JSON 用于恢复藏书与个人笔记，包含已导入的微信书目和来源标识。Markdown 用于整理个人笔记。微信读书的在线笔记和个人阅读统计不会导出。</p>
+    <p>JSON 用于恢复藏书与个人笔记，包含已导入的微信书目和来源标识。Markdown 用于整理个人笔记。两者均不含微信读书笔记和个人阅读统计。请到<a href="#weread">微信读书</a>单独导出微信笔记。</p>
     <div class="actions"><button id="export">下载 JSON 备份</button><button id="markdown">导出 Markdown 笔记</button></div>
     <div class="error" role="alert" hidden></div>
     </section>
@@ -283,39 +283,31 @@ export function backup(root) {
   };
 }
 
-function remoteWindow(title, summary, rows, text, render) {
-  const d=formDialog(title,`<p>${summary}</p>
-    <input type="search" aria-label="筛选当前列表" placeholder="在当前列表中查找">
-    <div data-remote></div>`,'完成',()=>{});
-  $('.bar [data-close]',d).remove();
-  const target=$('[data-remote]',d);
-  const input=$('input[type=search]',d);
-  function filter() {
-    target.innerHTML=rows.map((row,i)=>matches(text(row),input.value)?render(row,i):'').join('')||'<p class="muted">暂无匹配记录</p>';
-  }
-  input.oninput=filter;
-  filter();
-  return d;
-}
-
 function remoteLink(value) {
   const url=safeLink(value,true);
   return url?`<a href="${esc(url)}" target="_blank" rel="noreferrer">打开原文 ↗</a>`:'';
 }
 
 // Send only the explicitly selected IDs. Completed batches must not be repeated on retry.
-export async function importShelf(selection, updateOnly, progress=()=>{}) {
+export async function importShelf(selection, updateOnly, progress=()=>{}, enrich=!updateOnly) {
   const ids=[...new Set(selection)];
   if (!ids.length) throw Error('请先勾选图书。');
-  let added=0, updated=0, skipped=0, done=0;
+  let added=0, updated=0, enriched=0, rated=0, skipped=0, done=0;
+  const batchSize=enrich?5:10;
   const notices=new Set();
-  const summary=()=>[updateOnly?'':`新增 ${added} 本`,`更新 ${updated} 本`,skipped?`跳过 ${skipped} 本`:'',...notices].filter(Boolean).join('，');
+  const summary=()=>[
+    updateOnly?'':`新增 ${added} 本`,`更新 ${updated} 本`,
+    enrich?`补充资料 ${enriched} 本，新增豆瓣评分 ${rated} 本`:'',
+    skipped?`跳过 ${skipped} 本`:'',...notices
+  ].filter(Boolean).join('，');
   try {
     while (done<ids.length) {
-      const batch=ids.slice(done,done+10);
-      const result=await api('/api/weread/import',updateOnly?{ids:batch,updateOnly:true}:{ids:batch});
+      const batch=ids.slice(done,done+batchSize);
+      const result=await api('/api/weread/import',{ids:batch,updateOnly,...(enrich?{enrich:true}:{})});
       added+=result.added;
       updated+=result.updated;
+      enriched+=result.enriched??0;
+      rated+=result.rated??0;
       skipped+=result.skipped;
       if (result.notice) notices.add(result.notice);
       done+=batch.length;
@@ -335,7 +327,8 @@ function chooseShelf({books,ebookCount,albumCount,hasArticles}) {
   const selected=new Set();
   const d=formDialog('微信读书书架',`
     <p>电子书 ${Number(ebookCount)} 本 · 有声书 ${Number(albumCount)} 本${hasArticles?' · 文章收藏不参与导入':''}</p>
-    <p class="muted">新书默认仅自己可见。勾选已导入的书只更新统计和阅读状态，不覆盖书目和笔记。微信笔记仅在线查看。</p>
+    <p class="muted">新书默认仅自己可见。重新勾选已导入的书会同步进度和阅读状态，并补充缺失的资料，不覆盖已有书目和笔记。微信笔记可单独导出。</p>
+    <p class="muted">查询豆瓣时只发送 ISBN 或已有的条目标识。仅当非私密电子书缺少 ISBN 时，才会尝试发送书名查询。版本不确定的字段留空。</p>
     <div class="toolbar shelf-tools">
       <input type="search" aria-label="搜索微信书架" placeholder="搜索书名、作者或分类">
       <select aria-label="载体" data-medium><option value="">全部载体</option><option value="ebook">电子书</option><option value="audio">有声书</option></select>
@@ -352,7 +345,7 @@ function chooseShelf({books,ebookCount,albumCount,hasArticles}) {
         await importShelf(ids,ids.every(id=>imported.has(id)),(done,total,batch)=>{
           batch.forEach(id=>selected.delete(id));
           submit.textContent=`处理中 ${done} / ${total}`;
-        });
+        },true);
       } catch(e) {
         imported=localBooks();
         filter();
@@ -420,30 +413,217 @@ function chooseShelf({books,ebookCount,albumCount,hasArticles}) {
   filter();
 }
 
-function chooseNotebooks(data) {
-  const summary=`共 ${data.books.length} 本，书签仅统计数量。`;
-  const d=remoteWindow('我的笔记本',summary,data.books,b=>[b.title,b.author,b.category],(b,i)=>{
-    const label=join(['划线 '+b.highlightCount,'想法 '+b.reviewCount,'书签 '+b.bookmarkCount]);
-    return `<div class="choice">
-      <div class="spacer"><strong>${esc(b.title||'未提供书名')}</strong><small>${label}</small>
-      ${remoteLink(b.sourceUrl)}</div>
-      <button type="button" data-read="${i}" ${b.externalId?'':'disabled'}>查看笔记</button></div>`;
-  });
-  $('[data-remote]',d).onclick=async e=>{
-    const button=e.target.closest('[data-read]');
-    if (!button || button.disabled) return;
-    const book=data.books[button.dataset.read];
-    button.disabled=true;
-    button.textContent='正在读取…';
-    report(d,'');
-    try {
-      const {notes}=await api('/api/weread/notes',{bookId:book.externalId});
-      if (!d.open) return;
-      remoteWindow(book.title||'个人笔记',`共 ${notes.length} 条划线与想法，仅供本人查看。`,notes,
-        n=>[n.chapter,n.content,n.quote],n=>`<article class="note"><small>${join([kinds[n.kind],n.chapter])}</small>
-          ${n.quote?`<blockquote>${esc(n.quote)}</blockquote>`:''}
-          <p class="prose">${esc(n.content)}</p>${remoteLink(n.sourceUrl)}</article>`);
-    } catch(e) { report(d,e.message); }
-    finally { button.disabled=false;button.textContent='查看笔记'; }
+// Keep reading anchors, discard tracking, authentication parameters and unrelated URLs.
+function readingLink(value) {
+  const link=safeLink(value,true);
+  if (!link) return '';
+  const url=new URL(link);
+  if (url.port || !/^\/?[\w/-]*$/.test(url.pathname)) return '';
+  if (url.protocol==='https:' && !/^(?:[\w-]+\.)*weread\.qq\.com$/.test(url.hostname)) return '';
+  url.hash='';
+  for (const [key,v] of [...url.searchParams]) {
+    if (!/^(?:b|c|bookId|chapterUid|chapterId|reviewId|bookmarkId|range|offset|position)$/i.test(key) ||
+        !/^[\w,.-]{1,200}$/.test(v)) url.searchParams.delete(key);
+  }
+  if (url.protocol==='weread:'&&!url.search&&(!url.pathname||url.pathname==='/')) return '';
+  return url.href;
+}
+
+const noteText=value=>typeof value==='string'?value:'';
+function notebookData(book,notes) {
+  if (!Array.isArray(notes)) throw Error('笔记列表不完整，请重试。');
+  return {
+    title:noteText(book.title)||noteText(notes[0]?.title)||'未提供书名',
+    author:noteText(book.author),
+    sourceUrl:readingLink(book.sourceUrl),
+    bookmarkCount:Number.isSafeInteger(book.bookmarkCount)&&book.bookmarkCount>0?book.bookmarkCount:0,
+    notes:notes.map(n=>{
+      if (!['highlight','thought'].includes(n?.kind)) throw Error('无法识别笔记类型，请重试。');
+      return {
+        kind:n.kind,chapter:noteText(n.chapter),quote:noteText(n.quote),content:noteText(n.content),
+        star:n.kind==='thought'&&Number.isFinite(n.star)&&n.star>=0&&n.star<=5?n.star:null,
+        createdAt:typeof n.createdAt==='string'&&Number.isFinite(Date.parse(n.createdAt))?new Date(n.createdAt).toISOString():'',
+        sourceUrl:readingLink(n.sourceUrl)
+      };
+    })
   };
+}
+
+function markdownText(text) {
+  return text.replace(/\r\n?/g,'\n').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+    .replace(/([\\\x60*_[\]{}()#+.!|~^$=:-])/g,'\\$1');
+}
+
+export function formatWeReadNotes(records,format) {
+  const books=records.map(b=>notebookData(b,b.notes));
+  if (!books.some(b=>b.notes.length||b.bookmarkCount)) throw Error('没有可导出的划线、想法或书签。');
+  if (format==='json') return JSON.stringify({format:'weread-notes-v1',books},null,2);
+  if (format!=='markdown') throw Error('请选择 Markdown 或 JSON。');
+  const lines=['# 微信读书笔记'];
+  const heading=text=>markdownText(text.replace(/\s+/g,' '));
+  for (const b of books) {
+    lines.push('## '+heading(b.title));
+    if (b.author) lines.push('作者　'+heading(b.author));
+    lines.push(`笔记 ${b.notes.length} 条 · 书签 ${b.bookmarkCount} 个（仅计数）`);
+    if (b.sourceUrl) lines.push(`[打开原书](${b.sourceUrl})`);
+    // WeRead returns the notes in reading order. Do not reorder by date or chapter title.
+    let chapter;
+    for (const n of b.notes) {
+      if (chapter!==n.chapter) {
+        chapter=n.chapter;
+        lines.push('### '+(heading(chapter)||'未标注章节'));
+      }
+      lines.push('#### '+[kinds[n.kind],n.star!=null?`${n.star} / 5 星`:'',timestamp(n.createdAt)].filter(Boolean).join(' · '));
+      if (n.quote) lines.push('> '+markdownText(n.quote).replaceAll('\n','\n> '));
+      if (n.content) lines.push(markdownText(n.content).replaceAll('\n','  \n'));
+      if (n.sourceUrl) lines.push(`[查看原文](${n.sourceUrl})`);
+    }
+  }
+  return lines.join('\n\n')+'\n';
+}
+
+// Cache only within the open dialog so a failed batch can resume without a partial download.
+export async function collectNotebooks(books,{signal,cache,load,progress=()=>{}}) {
+  const result=[];
+  for (const book of books) {
+    signal.throwIfAborted();
+    const id=book.externalId;
+    try {
+      if (!cache.has(id)) {
+        const {notes}=await load(id,signal);
+        signal.throwIfAborted();
+        cache.set(id,notebookData(book,notes));
+      }
+      result.push(cache.get(id));
+      progress(result.length,books.length);
+    } catch(e) {
+      signal.throwIfAborted();
+      throw Error(`读取《${book.title||'未提供书名'}》失败，已读取 ${result.length} / ${books.length} 本。${e.message} 暂未下载，请重试。`);
+    }
+  }
+  return result;
+}
+
+function notebookWindow(title,subtitle,books,preview=null) {
+  const d=document.createElement('dialog');
+  const controller=new AbortController();
+  const {signal}=controller;
+  const cache=new Map(), selected=new Set();
+  d.className='large notebook';
+  d.setAttribute('aria-label',title);
+  d.innerHTML=`<div class="modal-title"><h2>${esc(title)}</h2><button class="link" type="button" data-close aria-label="关闭">×</button></div>
+    <div class="body">
+      <p>${esc(subtitle)}</p>
+      <input type="search" aria-label="筛选当前列表" placeholder="${preview?'搜索章节、划线或想法':'搜索书名或作者'}">
+      ${preview?'':`<div class="split">
+        <label class="check"><input type="checkbox" data-all>全选当前结果</label>
+        <button class="link" data-clear>清空选择</button>
+      </div>`}
+      <div data-remote></div>
+    </div>
+    <div class="error" role="alert" hidden></div>
+    <div class="bar">
+      <small role="status" class="spacer"></small>
+      <select aria-label="导出格式"><option value="markdown">Markdown</option><option value="json">JSON</option></select>
+      <button data-close>关闭</button>
+      <button class="primary" data-download>${preview?'导出本书':'导出所选'}</button>
+    </div>`;
+  const input=$('[type=search]',d), list=$('[data-remote]',d);
+  const action=$('[data-download]',d), status=$('[role=status]',d);
+  const toggle=$('[data-all]',d), clear=$('[data-clear]',d);
+  const valid=b=>typeof b.externalId==='string'&&/^[a-zA-Z0-9_-]{1,160}$/.test(b.externalId);
+  let visible=[];
+  function counts() {
+    if (preview) {
+      action.disabled=!preview.notes.length&&!preview.bookmarkCount;
+      status.textContent='导出本书全部笔记';
+      return;
+    }
+    const checked=visible.filter(i=>selected.has(i)).length;
+    toggle.disabled=!visible.length;
+    toggle.checked=visible.length>0&&checked===visible.length;
+    toggle.indeterminate=checked>0&&checked<visible.length;
+    action.disabled=clear.disabled=!selected.size;
+    status.textContent=`已选 ${selected.size} 本${selected.size>checked?`（筛选外 ${selected.size-checked} 本）`:''}`;
+  }
+  function filter() {
+    visible=[];
+    if (preview) {
+      list.innerHTML=preview.notes.filter(n=>matches([n.chapter,n.content,n.quote],input.value)).map(n=>
+        `<article class="note"><small>${join([kinds[n.kind],n.chapter,n.star!=null?n.star+' / 5 星':'',timestamp(n.createdAt)])}</small>
+          ${n.quote?`<blockquote>${esc(n.quote)}</blockquote>`:''}
+          <p class="prose">${esc(n.content)}</p>${remoteLink(n.sourceUrl)}</article>`).join('');
+    } else {
+      list.innerHTML=books.map((b,i)=>{
+        if (!matches([b.title,b.author,b.category],input.value)) return '';
+        const disabled=valid(b)?'':'disabled';
+        if (!disabled) visible.push(i);
+        return `<div class="choice shelf-row">
+          <label><input type="checkbox" data-notebook="${i}" ${selected.has(i)?'checked':''} ${disabled}>
+            <span><strong>${esc(b.title||'未提供书名')}</strong>
+            <small>${join([b.author,'划线 '+b.highlightCount,'想法 '+b.reviewCount,'书签 '+b.bookmarkCount])}</small>
+            ${disabled?'<small>缺少有效书目标识，无法读取。</small>':''}</span>
+          </label>${remoteLink(readingLink(b.sourceUrl))}
+          <button type="button" data-read="${i}" ${disabled}>查看笔记</button>
+        </div>`;
+      }).join('');
+    }
+    if (!list.childElementCount) list.innerHTML=`<p class="muted">${input.value?'暂无匹配记录':preview?'暂无划线或想法':'暂无笔记本'}</p>`;
+    counts();
+  }
+  async function task(work) {
+    if (list.hasAttribute('aria-busy')) return;
+    report(d,'');
+    list.setAttribute('aria-busy','true');
+    const enabled=all('button:enabled:not([data-close]),input:enabled,select:enabled',d);
+    for (const el of enabled) el.disabled=true;
+    try { await work(); }
+    catch(e) { if (d.open) report(d,e.message); }
+    finally {
+      for (const el of enabled) el.disabled=false;
+      list.removeAttribute('aria-busy');
+      counts();
+    }
+  }
+  const read=items=>collectNotebooks(items,{
+    signal,cache,load:(bookId,signal)=>api('/api/weread/notes',{bookId},'POST',signal),
+    progress:(done,total)=>{status.textContent=`已读取 ${done} / ${total} 本`;}
+  });
+  if (!preview) {
+    const select=(i,on)=>on?selected.add(i):selected.delete(i);
+    list.onchange=e=>{ select(Number(e.target.dataset.notebook),e.target.checked); counts(); };
+    toggle.onchange=()=>{ for (const i of visible) select(i,toggle.checked); filter(); };
+    clear.onclick=()=>{ selected.clear(); filter(); };
+    list.onclick=e=>{
+      const button=e.target.closest('[data-read]');
+      if (!button||button.disabled) return;
+      task(async()=>{
+        status.textContent='正在读取笔记…';
+        const [book]=await read([books[button.dataset.read]]);
+        if (d.open) notebookWindow(book.title, [book.author,`笔记 ${book.notes.length} 条，书签 ${book.bookmarkCount} 个（仅计数）`].filter(Boolean).join(' · '),[],book);
+      });
+    };
+  }
+  action.onclick=()=>task(async()=>{
+    const format=$('select',d).value;
+    const chosen=books.filter((_,i)=>selected.has(i));
+    status.textContent=`正在读取 0 / ${chosen.length} 本`;
+    const data=preview?[preview]:await read(chosen);
+    if (!d.open) return;
+    const text=formatWeReadNotes(data,format);
+    const json=format==='json';
+    download(`weread-notes-${new Date().toISOString().slice(0,10)}.${json?'json':'md'}`,text,
+      json?'application/json;charset=utf-8':'text/markdown;charset=utf-8');
+  });
+  input.oninput=filter;
+  for (const close of all('[data-close]',d)) close.onclick=()=>{controller.abort();d.close();};
+  d.oncancel=()=>controller.abort();
+  d.onclose=()=>{controller.abort();cache.clear();d.remove();};
+  filter();
+  document.body.append(d);
+  d.showModal();
+}
+
+function chooseNotebooks({books}) {
+  notebookWindow('我的笔记本',`共 ${books.length} 本。按书导出全部划线和想法，书签只统计数量。关闭窗口可停止读取。`,books);
 }

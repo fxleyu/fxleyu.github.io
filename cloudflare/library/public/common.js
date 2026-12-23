@@ -53,9 +53,9 @@ export function report(root, message) {
   if (message) el.scrollIntoView({block:'nearest'});
 }
 
-export async function api(path, body, method = body === undefined ? 'GET' : 'POST') {
+export async function api(path, body, method = body === undefined ? 'GET' : 'POST', signal) {
   const response = await fetch(path, {
-    method, cache:'no-store', credentials:'same-origin', redirect:'error',
+    method, signal, cache:'no-store', credentials:'same-origin', redirect:'error',
     headers:{Accept:'application/json', ...(method==='GET' ? {} : {'Content-Type':'application/json','X-Library':'1','X-CSRF-Token':state.csrf})},
     body:body === undefined ? undefined : JSON.stringify(body)
   }).catch(() => { throw Error('未收到服务响应，请检查网络和登录状态。提交后若结果不明，请先刷新核对。'); });

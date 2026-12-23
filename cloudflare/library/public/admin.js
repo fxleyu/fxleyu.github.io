@@ -65,7 +65,7 @@ function library(books) {
         ${categories.map(c=>`<option ${c===category?'selected':''}>${esc(c)}</option>`).join('')}</select>
       <select aria-label="公开范围" id="visibility"><option value="">全部范围</option><option value="own">仅自己可见</option><option value="share">列入下次发布</option></select></div>
       <div class="aside-note"><p>${state.books.filter(b=>b.public).length} 本列入下次发布</p><a href="#publish">预览公开书架 →</a></div>`:
-      '<p class="aside-note">关联笔记随书公开。微信读书笔记仅在线查看。</p>'}
+      '<p class="aside-note">关联笔记随书公开。微信读书笔记可在<a href="#weread">微信读书</a>单独查看和导出。</p>'}
     </aside>
     <section>
       <div class="toolbar">
