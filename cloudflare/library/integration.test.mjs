@@ -194,6 +194,30 @@ test('18 fields, approved books only, note linkage, deduplication and thumbnails
   assert.deepEqual(await publish(),data);
   assert.equal(requests.filter(p=>p.endsWith('/s100.jpg')).length,3);
 });
+test('Pages pulls shared WeRead notes and statistics only from confirmed releases',async t=>{
+  const {api,env,publish}=setup(t);
+  const linked={...book,source:'weread-shelf',medium:'ebook',externalId:'ebook1',coverUrl:'',
+    wereadSharing:{highlights:true,thoughts:true,stats:true}};
+  await api('restore',{books:[linked],notes:[note]});
+  const key=hash('line');
+  const reading={readingStats:{progress:35,readTime:152},wereadNotes:[
+    {key,kind:'highlight',quote:'划线片段',chapter:'第一章',content:''},
+    {key:hash('idea'),kind:'thought',quote:'',chapter:'第二章',content:'章节感想'}]};
+  env.DB.raw.prepare('UPDATE books SET payload=json_patch(payload,?) WHERE id=?').run(JSON.stringify(reading),linked.id);
+  const before=await publish();
+  const {notes}=before.books[0];
+  assert.equal(notes.length,4);
+  assert.match(JSON.stringify(notes),/35%/);
+  assert.ok(notes.some(n=>n.quote==='划线片段'));
+  assert.ok(notes.some(n=>n.content==='章节感想'));
+  assert.ok(!JSON.stringify(before).includes(key));
+  await api('books/a',{...linked,removeWereadNotes:[key],deleteReadingStats:true,
+    wereadSharing:{...linked.wereadSharing,thoughts:false}},200,'PUT');
+  assert.deepEqual(await pullLibrary(opts),before);
+  const after=await publish();
+  assert.deepEqual(after.books[0].notes,[notes[0]]);
+  assert.equal(notes[0].content,note.content);
+});
 test('rollback restores only the selected release, purges unreferenced art and supports 15-field history',async t=>{
   const {api,db,publish,fetchRelease}=setup(t);
   const old=seed(db,sample);

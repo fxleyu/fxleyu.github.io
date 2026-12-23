@@ -185,6 +185,14 @@ dialog .error {margin:0 24px 18px}
 .shelf-options .check {margin:0;font-weight:600}
 .shelf-options small {margin-left:30px}
 .shelf-options small+.check {margin-top:10px}
+.share-options {display:flex;flex-wrap:wrap;gap:8px 20px}
+.shelf-options small+.share-options {margin-top:10px}
+.reading-copies {padding:12px 0;margin:8px 0}
+.reading-copies summary {font-size:16px}
+.reading-copies>div {max-height:45vh;overflow:auto;scroll-padding:8px}
+.reading-copies .note {padding:10px 0}
+.remove-copy {color:var(--red);cursor:pointer}
+.remove-copy input {accent-color:var(--red)}
 .shelf-tools select {min-width:110px}
 .bar [data-selected] {margin:0}
 .notebook .bar select {width:auto}

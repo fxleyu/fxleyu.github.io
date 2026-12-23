@@ -56,6 +56,7 @@ function setup(t) {
     },
     '/book/info': {bookId:'a',publisher:'Press',intro:'Intro',isbn:'9780306406157'},
     '/book/getprogress': {bookId:'a',book:{progress:1,recordReadingTime:68,updateTime:1700000001}},
+    '/book/bookmarklist': {updated:[]},
     '/review/list/mine': {reviews:[]},
     '/review/list': {},
     '/album/info': {albumInfo:{albumId:'a',finish:1},albumInfoExtra:{trackProgress:100,listenTime:803}},
@@ -150,6 +151,7 @@ test('only selected items from the live shelf are imported, including separate a
   assert.equal(result.added,2);
   assert.equal(result.skipped,2);
   checkReviewCalls(calls,'a');
+  assert.deepEqual(calls.filter(c=>c.api_name==='/book/bookmarklist').map(c=>c.bookId),['a']);
   assert.deepEqual(calls.filter(c=>c.api_name==='/book/getprogress').map(c=>c.bookId),['a']);
   assert.equal(calls.find(c=>c.albumId).albumId,'a');
   const {books}=await api('state');
@@ -165,7 +167,10 @@ test('only selected items from the live shelf are imported, including separate a
   assert.ok(books.every(b=>b.source==='weread-shelf'));
   assert.equal(book.public,false);
   assert.equal(audio.public,true);
-  assert.deepEqual((await api('preview')).books.map(b=>b.slug),[audio.slug]);
+  const preview=await api('preview');
+  assert.deepEqual(preview.books.map(b=>b.slug),[audio.slug]);
+  assert.deepEqual(preview.books[0].notes.map(n=>n.title),['微信读书阅读统计']);
+  assert.doesNotMatch(preview.books[0].notes[0].content,/%|null/);
 });
 
 test('ordinary ebooks enter the next preview while private audio stays out of the confirmed release',async t=>{
@@ -195,7 +200,7 @@ test('publishNew only sets the initial visibility and review requests can be con
   const ids=['a','album:a'];
   const imported=await api('weread/import',{ids,publishNew:false,includeReviews:false});
   assert.equal(imported.reviewed,0);
-  assert.deepEqual(reviewCalls(calls),[]);
+  assert.deepEqual(reviewCalls(calls).map(c=>c.api_name),['/review/list/mine']);
   const {books:[ebook,audio]}=await api('state');
   assert.equal(ebook.public,false);
   assert.equal(audio.public,false);
@@ -248,7 +253,7 @@ test('publish only verified whole-book opinions and numeric community aggregates
   ]};
   replies['/review/list']={reviewsCnt:90,recentTotalCnt:10,deepVUniqueCount:20,deepVRecommendValue:850,
     friendCommentUsers:[{name:'EXCLUDED'}],reviews:[{review:{review:{content:'EXCLUDED'}}}]};
-  const result=await api('weread/import',{ids:['a'],enrich:false});
+  const result=await api('weread/import',{ids:['a'],enrich:false,shareThoughts:false});
   assert.equal(result.publishCount,1);
   assert.equal(result.reviewed,1);
   assert.deepEqual(calls.filter(c=>c.api_name==='/review/list/mine').map(c=>c.synckey),[undefined,37]);
@@ -268,6 +273,202 @@ test('publish only verified whole-book opinions and numeric community aggregates
   assert.match(published,/结尾很精彩/);
   assert.doesNotMatch(published,/EXCLUDED|externalId|wereadReview|readingStats|reviewId|readerLink/);
   assert.doesNotMatch(JSON.stringify(await api('export')),/EXCLUDED/);
+});
+
+function annotated(t) {
+  const fixture=selected(t);
+  const {api,replies}=fixture;
+  const line={bookId:'a',type:1,bookmarkId:'mark-1',chapterUid:5,markText:'喜欢的句子',createTime:1700000001};
+  const thought={bookId:'a',reviewId:'idea-1',chapterUid:5,content:'读到这里有感',abstract:'EXCLUDED 摘录',
+    createTime:1700000002,readerLink:'https://weread.qq.com/web/reader/EXCLUDED'};
+  replies['/book/bookmarklist']={chapters:[{chapterUid:5,title:'第五章'}],updated:[line]};
+  replies['/review/list/mine']={reviews:[{review:thought}]};
+  const sync=(options={})=>api('weread/import',{ids:['a'],enrich:false,...options});
+  const current=async()=> (await api('state')).books[0];
+  const edit=async(fields,status=200)=>{
+    const {wereadNotes,wereadRemoved,readingStats,...book}=await current();
+    await api('books/'+book.id,{...book,...fields},status,'PUT');
+  };
+  const visible=async()=> (await api('preview')).books[0].notes;
+  return {...fixture,sync,current,edit,visible,line,thought};
+}
+
+test('selected ebooks default to sharing owner annotations and per-book statistics after confirmation',async t=>{
+  const {api,calls,replies,env,sync,current,line,thought}=annotated(t);
+  const marks=replies['/book/bookmarklist'];
+  marks.popular=[{markText:'EXCLUDED popular'}];
+  marks.updated.push(line,...[{type:0},{secret:1},{deleted:1},{bookId:'b'}].map((extra,i)=>
+    ({...line,markText:'EXCLUDED',bookmarkId:'x'+i,...extra})));
+  replies['/review/list/mine'].reviews.push({review:thought,comments:[{content:'EXCLUDED'}]},
+    {review:{bookId:'a',reviewId:'overall',star:5,content:'很喜欢这本书'}},
+    {isPrivate:1,review:{...thought,reviewId:'hidden',content:'EXCLUDED'}},
+    ...[{secret:1},{deleted:true},{parentReviewId:'reply'},{bookId:'b'}].map((extra,i)=>
+      ({review:{...thought,reviewId:'y'+i,content:'EXCLUDED',...extra}})));
+  replies['/book/getprogress'].book={progress:0,recordReadingTime:0,updateTime:1700000001};
+  await api('weread/stats',{mode:'overall'});
+  await sync();
+  checkReviewCalls(calls,'a');
+  const book=await current();
+  assert.equal(book.wereadNotes.length,2);
+  assert.equal(new Set(book.wereadNotes.map(n=>n.key)).size,2);
+  assert.ok(book.wereadSharing.highlights && book.wereadSharing.thoughts && book.wereadSharing.stats);
+  const {books:[preview],version,baseVersion}=await api('preview');
+  assert.equal(preview.notes.length,3);
+  const highlight=preview.notes.find(n=>n.kind==='highlight');
+  assert.equal(highlight.title,'微信读书划线');
+  assert.equal(highlight.chapter,'第五章');
+  assert.equal(highlight.quote,line.markText);
+  const idea=preview.notes.find(n=>n.kind==='thought');
+  assert.equal(idea.title,'微信读书想法');
+  assert.equal(idea.content,thought.content);
+  assert.equal(idea.quote,'');
+  assert.match(preview.notes.find(n=>n.kind==='note').content,/0%.*0\s*秒.*2023-11-15/);
+  assert.match(preview.review,/很喜欢这本书/);
+  assert.doesNotMatch(preview.review,/读到这里有感/);
+  for (const note of preview.notes)
+    assert.deepEqual(Object.keys(note).sort(),['chapter','content','kind','quote','tags','title']);
+  const publication=()=>env.PUBLIC_DB.raw.prepare('SELECT json FROM publication WHERE id=1').get();
+  assert.equal(publication(),undefined);
+  await api('releases',{version,baseVersion});
+  assert.deepEqual(JSON.parse(publication().json).books,[preview]);
+  assert.doesNotMatch(publication().json,/EXCLUDED|mark-1|idea-1|readerLink|weread|readingStats|syncedAt|totalReadTime|overall/i);
+  assert.doesNotMatch(JSON.stringify(await api('export')),/喜欢的句子|读到这里有感|wereadNotes|readingStats|EXCLUDED/);
+});
+
+test('sharing choices are independent, keep local data and survive both reimport and progress-only refresh',async t=>{
+  const {api,sync,current,visible,edit,calls}=annotated(t);
+  await sync({shareHighlights:false,shareStats:false,includeReviews:false});
+  assert.deepEqual((await visible()).map(n=>n.kind),['thought']);
+  const first=await current();
+  assert.equal(first.wereadNotes.length,2);
+  assert.equal(first.readingStats.progress,1);
+  const stale=await api('preview');
+  await edit({wereadSharing:{highlights:true,thoughts:false,stats:false}});
+  await api('releases',{version:stale.version,baseVersion:stale.baseVersion},409);
+  await sync({shareHighlights:true,shareThoughts:true,shareStats:true});
+  assert.deepEqual((await visible()).map(n=>n.kind),['highlight']);
+  calls.length=0;
+  await sync({updateOnly:true});
+  assert.deepEqual(calls.map(c=>c.api_name),['/shelf/sync','/book/getprogress']);
+  assert.deepEqual((await current()).wereadNotes,first.wereadNotes);
+  assert.deepEqual((await visible()).map(n=>n.kind),['highlight']);
+  await sync({shareHighlights:false});
+  assert.deepEqual(await visible(),[]);
+  await edit({wereadSharing:{highlights:true,thoughts:true,stats:true}});
+  assert.equal((await visible()).length,3);
+  await edit({public:false});
+  assert.deepEqual((await api('preview')).books,[]);
+});
+
+test('deleting a local copy survives reimport and restore, and statistics resume only after explicit opt-in',async t=>{
+  const {api,DB,sync,current,visible,edit,line}=annotated(t);
+  await sync();
+  const first=await current();
+  const mark=first.wereadNotes.find(n=>n.kind==='highlight');
+  const idea=first.wereadNotes.find(n=>n.kind==='thought');
+  await edit({removeWereadNotes:[mark.key],deleteReadingStats:true});
+  const deleted=await current();
+  assert.equal(deleted.readingStats,undefined);
+  assert.equal(deleted.wereadSharing.statsDeleted,true);
+  assert.deepEqual(deleted.wereadNotes,[idea]);
+  assert.doesNotMatch(JSON.stringify(deleted),/喜欢的句子/);
+  assert.deepEqual((await visible()).map(n=>n.kind),['thought']);
+  line.markText='同一条划线修改后';
+  await sync({shareHighlights:true,shareStats:true});
+  assert.deepEqual((await current()).wereadNotes,[idea]);
+  assert.equal((await current()).readingStats,undefined);
+  await edit({removeWereadNotes:[idea.key]});
+  const backup=await api('export');
+  DB.raw.exec('DELETE FROM books');
+  await api('restore',backup);
+  await sync();
+  assert.deepEqual(await visible(),[]);
+  assert.equal((await current()).readingStats,undefined);
+  assert.doesNotMatch(JSON.stringify(await current()),/同一条划线修改后|读到这里有感/);
+  await edit({wereadSharing:{highlights:true,thoughts:true,stats:true}});
+  await sync({updateOnly:true});
+  assert.deepEqual((await visible()).map(n=>n.title),['微信读书阅读统计']);
+});
+
+test('annotations without remote IDs stay deleted across chapter lookups but do not block new entries',async t=>{
+  const {sync,current,edit,visible,line,thought,replies}=annotated(t);
+  delete line.bookmarkId;
+  delete thought.reviewId;
+  await sync();
+  const removeWereadNotes=(await current()).wereadNotes.map(n=>n.key);
+  assert.equal(removeWereadNotes.length,2);
+  assert.ok(removeWereadNotes.every(k=>/^[a-f0-9]{64}$/.test(k)));
+  await edit({removeWereadNotes});
+  const marks=replies['/book/bookmarklist'];
+  marks.chapters=[];
+  marks.updated.push({...line,markText:'新的划线',createTime:1700000300});
+  await sync();
+  assert.deepEqual((await current()).wereadNotes.map(n=>n.quote),['新的划线']);
+  assert.doesNotMatch(JSON.stringify(await visible()),/喜欢的句子|读到这里有感/);
+});
+
+test('bad edits cannot delete unknown items, forge local copies or change sharing with non-booleans',async t=>{
+  const {sync,current,edit,visible}=annotated(t);
+  await sync();
+  const first=await current();
+  await edit({removeWereadNotes:['d'.repeat(64)]},400);
+  await edit({deleteReadingStats:'false'},400);
+  await edit({wereadSharing:{highlights:'true',thoughts:false,stats:false}},400);
+  assert.deepEqual(await current(),first);
+  await edit({wereadNotes:[{...first.wereadNotes[0],quote:'FORGED'}],readingStats:{progress:80}});
+  assert.deepEqual((await current()).wereadNotes,first.wereadNotes);
+  assert.doesNotMatch(JSON.stringify(await visible()),/FORGED|80%/);
+});
+
+test('failed imports and broken review pagination do not replace complete local annotations',async t=>{
+  const {sync,current,visible,replies}=annotated(t);
+  await sync();
+  const original=await current();
+  replies['/book/bookmarklist']={errcode:4};
+  replies['/review/list/mine']={reviews:[{review:{chapterUid:5,content:'partial'}}],hasMore:1};
+  const result=await sync();
+  assert.ok(result.notice);
+  assert.deepEqual((await current()).wereadNotes,original.wereadNotes);
+  assert.doesNotMatch(JSON.stringify(await visible()),/partial/);
+  replies['/book/bookmarklist']={updated:[]};
+  replies['/review/list/mine']={reviews:[]};
+  await sync();
+  assert.deepEqual((await visible()).map(n=>n.kind),['note']);
+});
+
+test('a mismatched review page or an unavailable bookmark feed preserves only the affected local content',async t=>{
+  const {sync,current,visible,replies,line,thought}=annotated(t);
+  await sync();
+  replies['/review/list/mine']={bookId:'b',reviews:[{review:{chapterUid:1,content:'EXCLUDED'}}]};
+  line.markText='更新后的划线';
+  await sync();
+  assert.deepEqual((await current()).wereadNotes.map(n=>n.quote||n.content),[line.markText,thought.content]);
+  replies['/book/bookmarklist']={bookId:'b',updated:[{type:1,markText:'EXCLUDED'}]};
+  replies['/review/list/mine']={reviews:[{review:{...thought,content:'更新的想法'}}]};
+  await sync();
+  const annotations=(await visible()).filter(n=>n.kind!=='note');
+  assert.deepEqual(annotations.map(n=>n.quote||n.content).sort(),['更新的想法',line.markText].sort());
+  assert.ok(annotations.every(n=>n.chapter==='第五章'));
+});
+
+test('progress returned for another book cannot replace or publish this book’s statistics',async t=>{
+  const {sync,current,visible,replies}=annotated(t);
+  await sync();
+  const {readingStats}=await current();
+  replies['/book/getprogress']={book:{bookId:'b',progress:94,recordReadingTime:7801}};
+  await sync({updateOnly:true});
+  assert.deepEqual((await current()).readingStats,readingStats);
+  assert.doesNotMatch(JSON.stringify(await visible()),/94%/);
+});
+
+test('progress-only refresh of an older import does not make its private data public',async t=>{
+  const {api,visible,sync,catalog}=annotated(t);
+  catalog.entries=[];
+  await api('restore',{books:[{title,source:'weread-shelf',externalId:'a',public:true,medium:'ebook'}],notes:[]});
+  await sync({updateOnly:true});
+  assert.deepEqual(await visible(),[]);
+  await sync({updateOnly:true,enrich:true});
+  assert.equal((await visible()).length,3);
 });
 
 test('reimport refreshes untouched reviews and respects edited or cleared fields even after a restore',async t=>{
@@ -295,7 +496,7 @@ test('reimport refreshes untouched reviews and respects edited or cleared fields
   await api('restore',backup);
   calls.length=0;
   assert.equal((await sync()).reviewed,0);
-  assert.deepEqual(reviewCalls(calls),[]);
+  assert.deepEqual(reviewCalls(calls).map(c=>c.api_name),['/review/list/mine']);
   assert.equal((await api('preview')).books[0].review,'原创短评\n\n微信读书评分\n手动核对');
 });
 
@@ -402,7 +603,7 @@ test('reselection fills gaps on existing books, but progress-only sync skips the
   assert.equal(next.skipped,1);
   assert.equal(next.enriched,1);
   assert.equal(next.rated,1);
-  assert.deepEqual(reviewCalls(calls),[]);
+  assert.deepEqual(reviewCalls(calls).map(c=>c.api_name),['/review/list/mine']);
   assert.ok(calls.every(c=>!c.bookId||c.bookId==='a'));
   assert.deepEqual(catalog.requests,['/isbn/'+isbn+'/','/subject/123/']);
   const {books,notes}=await api('state');
@@ -768,7 +969,7 @@ test('state returns the most recent 50 rating checks without requiring a separat
   assert.ok(ratingChecks.every((row,i)=>!i||row.checkedAt<=ratingChecks[i-1].checkedAt));
 });
 
-test('progress updates preserve edits and links, while private statistics stay out of releases and backups',async t=>{
+test('progress updates preserve edits and links, with only formatted per-book stats after manual notes',async t=>{
   const {api,replies,DB}=setup(t);
   await api('books',{books:[{title:'Paper',isbn:'9780306406157'}]});
   await api('weread/import',{ids:['a']});
@@ -793,6 +994,7 @@ test('progress updates preserve edits and links, while private statistics stay o
   assert.equal(preview.books.length,1);
   assert.equal(preview.books[0].location,'Desk');
   assert.equal(preview.books[0].notes[0].content,'My note');
+  assert.match(preview.books[0].notes[1].content,/100%/);
   assert.equal(Object.keys(preview.books[0]).length,18);
   assert.ok(!('externalId' in preview.books[0]));
   const backup=await api('export');
@@ -831,7 +1033,7 @@ test('stats use server totals in seconds and distinct periods, preserve zero and
 test('no gateway call for invalid selection, invalid options, anonymous, disabled or unconfigured requests',async t=>{
   const {api,calls,env,catalog}=setup(t);
   for(const ids of [[],[''],['../a'],['a',{}],Array(11).fill('a')]) await api('weread/import',{ids},400);
-  for(const key of ['enrich','includeReviews','publishNew','publishExisting']) {
+  for(const key of ['enrich','includeReviews','publishNew','publishExisting','shareHighlights','shareThoughts','shareStats']) {
     for(const value of ['true','false',1,null,{},[]]) await api('weread/import',{ids:['a'],[key]:value},400);
   }
   await api('weread/stats',{mode:'daily'},400);

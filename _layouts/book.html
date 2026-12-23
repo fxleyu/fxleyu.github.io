@@ -31,11 +31,17 @@ layout: default
             {% endif %}
             {% if book.notes.size > 0 %}
             <section aria-labelledby="reading-notes">
-                <h2 id="reading-notes">阅读笔记</h2>
+                <h2 id="reading-notes">阅读记录</h2>
                 {% for note in book.notes %}
                 <article class="book-note">
+                    {% if note.kind == 'note' and note.title == '微信读书阅读统计' %}
+                    <p class="book-note-meta">微信读书　·　阅读统计{% if note.chapter != '' %}　·　{{ note.chapter | escape }}{% endif %}</p>
+                    {% elsif note.title == '微信读书划线' or note.title == '微信读书想法' %}
+                    <p class="book-note-meta">{{ note.title | escape }}{% if note.chapter != '' %}　·　{{ note.chapter | escape }}{% endif %}</p>
+                    {% else %}
                     <p class="book-note-meta">{{ site.data.shelf.note_kinds[note.kind] | escape }}{% if note.chapter != '' %}　·　{{ note.chapter | escape }}{% endif %}</p>
                     {% if note.title != '' %}<h3>{{ note.title | escape }}</h3>{% endif %}
+                    {% endif %}
                     {% if note.quote != '' %}<blockquote class="book-text">{{ note.quote | escape }}</blockquote>{% endif %}
                     {% if note.content != '' %}<p class="book-text">{{ note.content | escape }}</p>{% endif %}
                     {% if note.tags.size > 0 %}

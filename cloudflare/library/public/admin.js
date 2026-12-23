@@ -65,7 +65,7 @@ function library(books) {
         ${categories.map(c=>`<option ${c===category?'selected':''}>${esc(c)}</option>`).join('')}</select>
       <select aria-label="公开范围" id="visibility"><option value="">全部范围</option><option value="own">仅自己可见</option><option value="share">列入下次发布</option></select></div>
       <div class="aside-note"><p>${state.books.filter(b=>b.public).length} 本列入下次发布</p><a href="#publish">预览公开书架 →</a></div>`:
-      '<p class="aside-note">关联笔记随书公开。微信读书笔记可在<a href="#weread">微信读书</a>单独查看和导出。</p>'}
+      '<p class="aside-note">馆内关联笔记随书公开。请在<a href="#books">我的藏书</a>编辑微信读书的分享设置或删除馆内副本，在<a href="#weread">微信读书</a>查看和导出原始笔记。</p>'}
     </aside>
     <section>
       <div class="toolbar">
@@ -85,7 +85,8 @@ function library(books) {
       if (!q) return true;
       if (!books) return matches([...noteFields(item),catalog.get(item.bookId)?.title],q);
       return matches([item.title,item.author,item.isbn,item.publisher,item.description,item.category,item.location,
-        item.review,item.wereadRatingInfo,item.wereadReview,...(bookNotes.get(item.id)||[]).flatMap(noteFields)],q);
+        item.review,item.wereadRatingInfo,item.wereadReview,...(item.wereadNotes||[]).flatMap(noteFields),
+        ...(bookNotes.get(item.id)||[]).flatMap(noteFields)],q);
     });
     if (!books||sort==='recent') rows.sort((a,b)=>a.source==='history'?(b.source==='history'?0:1):b.source==='history'?-1:(b.createdAt||'').localeCompare(a.createdAt||''));
     if (books&&sort==='rating') rows.sort((a,b)=>(b.doubanRating??-1)-(a.doubanRating??-1));
@@ -138,7 +139,8 @@ function bookCard(b,i) {
       <span class="info"><strong>${esc(b.title)}</strong>
         <small>${join([b.author,b.publisher,b.publishedDate])}</small>
         <small>${join([statuses[b.status],b.category,media[b.medium],b.location,
-          b.wereadRatingInfo?'微信读书评分':'',b.wereadReview?'我的整书评价':'',b.review?'原创短评':''])}</small>
+          b.wereadRatingInfo?'微信读书评分':'',b.wereadReview?'我的整书评价':'',b.review?'原创短评':'',
+          b.wereadNotes?.length?'微信笔记 '+b.wereadNotes.length+' 条':''])}</small>
         ${readingInfo(b)}
       </span>
     </button>
@@ -193,21 +195,23 @@ async function publish(previous=false) {
     const {version,books,baseVersion,diff={}}=await api(previous?'/api/previous':'/api/preview');
     const action=previous?'恢复上一版':'确认发布';
     if (!root.isConnected) return;
-    const summary=`共 ${books.filter(b=>b.coverUrl).length} 本有书封，${books.filter(b=>b.review).length} 本有评价或短评，${books.filter(b=>b.location).length} 本有藏本位置，关联笔记 ${books.reduce((sum,b)=>sum+(b.notes?.length||0),0)} 条。`;
-    const labels={location:'藏本位置',notes:'关联笔记',slug:'网址标识',author:'作者',publisher:'出版社',publishedDate:'出版日期',isbn:'ISBN',description:'简介',
+    const notes=books.flatMap(b=>b.notes||[]);
+    const count=(kind,title)=>notes.filter(n=>n.kind===kind&&n.title===title).length;
+    const summary=`共 ${books.filter(b=>b.coverUrl).length} 本有书封，${books.filter(b=>b.review).length} 本有评价或短评，${books.filter(b=>b.location).length} 本有藏本位置。笔记与统计共 ${notes.length} 条，其中微信读书划线 ${count('highlight','微信读书划线')} 条、章节想法 ${count('thought','微信读书想法')} 条、单本阅读统计 ${count('note','微信读书阅读统计')} 条。`;
+    const labels={location:'藏本位置',notes:'笔记与统计',slug:'网址标识',author:'作者',publisher:'出版社',publishedDate:'出版日期',isbn:'ISBN',description:'简介',
       coverUrl:'封面',category:'分类',doubanUrl:'豆瓣链接',doubanRating:'豆瓣评分',ratingUpdatedAt:'核对时间',review:'评价与短评',
       articleUrl:'关联文章',medium:'载体',status:'状态',createdAt:'收录日期',ratingSource:'评分来源'};
     root.innerHTML=`<div class="split"><h2>${previous?'上次发布':'公开预览'} · ${books.length} 本</h2><div class="actions"><button id="toggle-version">${previous?'返回当前预览':'查看上一版'}</button><button class="primary" id="confirm">${action}</button></div></div>
       <p>新增 ${Number(diff.added||0)} 本　修改 ${Number(diff.changed||0)} 本　撤下 ${Number(diff.removed||0)} 本</p>
-      <p class="callout">${!state.liveVersion?'未读取到线上版本。':state.liveVersion===state.version?'提交版本已上线。':'线上与提交版本不同，请检查主页构建进度。'}${summary}${previous?'恢复仅切换公开版本，可能重新公开已撤下的书或评价。私人书库不变。':'请展开核对微信读书评价、原创短评和笔记后再发布。'}确认后每小时第 17 分钟检查更新，或<a href="https://github.com/fxleyu/fxleyu.github.io/actions/workflows/pages.yml" target="_blank" rel="noreferrer">手动运行主页构建</a>。</p>
+      <p class="callout">${!state.liveVersion?'未读取到线上版本。':state.liveVersion===state.version?'提交版本已上线。':'线上与提交版本不同，请检查主页构建进度。'}${summary}${previous?'恢复可能重新公开已撤下的书、评价、笔记和统计，私人书库不变。':'请展开核对评价、笔记和统计后再发布。'}确认后每小时第 17 分钟检查更新，或<a href="https://github.com/fxleyu/fxleyu.github.io/actions/workflows/pages.yml" target="_blank" rel="noreferrer">手动运行主页构建</a>。</p>
       <p class="muted">线上版本　${esc(state.liveVersion||'暂未核实')}<br>已提交版本　${esc(state.version||'暂无')}<br>预览版本　${esc(version)}</p>
-      ${books.map(b=>`<details><summary>${esc(b.title)}　<small>${join([b.author,b.isbn,b.review?'含评价或短评':''])}</small></summary>
+      ${books.map(b=>`<details><summary>${esc(b.title)}　<small>${join([b.author,b.isbn,b.review?'含评价或短评':'',b.notes?.length?'笔记与统计 '+b.notes.length+' 条':''])}</small></summary>
         <dl>${Object.entries(b).filter(([k,v])=>k!=='title'&&(k!=='notes'||v.length)&&v!=null&&v!=='').map(([k,v])=>
-          `<dt>${esc(labels[k]||k)}</dt><dd>${esc(k==='notes'?v.map(n=>[kinds[n.kind],n.title,n.chapter,n.quote,n.content,n.tags.join('、')].filter(Boolean).join(' · ')).join(' ／ '):k==='status'?statuses[v]||v:k==='medium'?media[v]||v:v)}</dd>`).join('')}</dl>
+          `<dt>${esc(labels[k]||k)}</dt><dd>${esc(k==='notes'?v.map(n=>[kinds[n.kind],n.title,n.chapter,n.quote,n.content,n.tags.join('、')].filter(Boolean).join(' · ')).join('\n\n'):k==='status'?statuses[v]||v:k==='medium'?media[v]||v:v)}</dd>`).join('')}</dl>
         </details>`).join('')}`;
     $('#toggle-version',root).onclick=()=>publish(!previous);
     $('#confirm',root).onclick=()=>{
-      formDialog(action,`<p>微信读书评价、原创短评、藏本位置和关联笔记会随书公开。${summary}</p><p>本次公开 ${books.length} 本，撤下 ${Number(diff.removed||0)} 本。请确认书目、封面、评分和原创内容均可公开。</p>
+      formDialog(action,`<p>微信读书评价、原创短评、藏本位置和关联笔记会随书公开。任何人都能看到预览中的划线、章节想法、阅读进度、时长和上次阅读时间。</p><p>${summary}</p><p>本次公开 ${books.length} 本，撤下 ${Number(diff.removed||0)} 本。请确认书目、封面、评分和原创内容均可公开。</p>
         <label class="check"><input type="checkbox" required>已核对本次公开内容</label>`,'提交发布',async()=>{
         const result=await api(previous?'/api/rollback':'/api/releases',{version,baseVersion});
         await saved(`已提交 ${result.count} 本，等待主页构建。`);

@@ -583,6 +583,42 @@ function reviewFields(data, old, restore) {
   }
   return fields;
 }
+// Only the shelf importer can supply reading data. Edits can change visibility
+// and remove existing entries, never inject content into a synced notebook.
+function readingFields(data, old, restore) {
+  const fields = {};
+  const settings = data.wereadSharing ?? old?.wereadSharing;
+  if (settings !== undefined) {
+    const {highlights, thoughts, stats} = settings;
+    if (![highlights, thoughts, stats].every(value => typeof value === "boolean"))
+      fail("请检查微信读书公开设置。");
+    fields.wereadSharing = {highlights, thoughts, stats};
+    if (!stats && (old?.wereadSharing?.statsDeleted || (restore && settings.statsDeleted === true)))
+      fields.wereadSharing.statsDeleted = true;
+  }
+  if (old && data.deleteReadingStats !== undefined && typeof data.deleteReadingStats !== "boolean")
+    fail("请检查阅读统计删除选项。");
+  if (old && data.deleteReadingStats) {
+    fields.wereadSharing = {highlights:false, thoughts:false, ...fields.wereadSharing, stats:false, statsDeleted:true};
+  } else if (old?.readingStats) fields.readingStats = old.readingStats;
+
+  const previous = old?.wereadRemoved ?? (restore ? data.wereadRemoved : undefined) ?? [];
+  if (!Array.isArray(previous) || previous.some(k => typeof k !== "string" || !/^[a-f0-9]{64}$/.test(k)))
+    fail("无效的微信读书删除记录。");
+  const removed = new Set(previous);
+  const remove = old ? data.removeWereadNotes ?? [] : [];
+  if (!Array.isArray(remove)) fail("请检查要删除的微信读书笔记。");
+  if (remove.length) {
+    const known = new Set(old.wereadNotes?.map(n => n.key));
+    for (const key of remove) {
+      if (!known.has(key)) fail("要删除的微信读书笔记不在这本书中，请刷新后重试。");
+      removed.add(key);
+    }
+  }
+  if (removed.size) fields.wereadRemoved = [...removed];
+  if (old?.wereadNotes) fields.wereadNotes = old.wereadNotes.filter(n => !removed.has(n.key));
+  return fields;
+}
 function asBook(data, old = null, restore = false) {
   const linked = old?.source === "weread-shelf" || (!old && restore && data?.source === "weread-shelf");
   const origin = linked ? "weread-shelf" : source(data, old);
@@ -630,7 +666,7 @@ function asBook(data, old = null, restore = false) {
     source: origin,
     medium: choice(data.medium, ["paper", "ebook", "audio"]),
     externalId,
-    ...(linked && old?.readingStats ? {readingStats: old.readingStats} : {}),
+    ...(linked ? readingFields(data, old, restore) : {}),
     createdAt: old?.createdAt || restore && optional(data.createdAt, 40) || (new Date()).toISOString(),
     updatedAt: (new Date()).toISOString()
   };
@@ -821,6 +857,40 @@ function publishedReview(book) {
   return [book.review, book.wereadRatingInfo && "微信读书评分\n" + book.wereadRatingInfo,
     book.wereadReview && "我的微信读书评价\n" + book.wereadReview].filter(Boolean).join("\n\n");
 }
+function publishedReadingStats(stats, audio) {
+  const details = [];
+  const progress = metric(stats.progress, 100);
+  if (!audio && progress !== null) details.push("进度 " + progress + "%");
+  const action = audio ? "收听" : "阅读";
+  const seconds = metric(stats.readTime);
+  if (seconds !== null) {
+    const hours = Math.floor(seconds / 3600), minutes = Math.floor(seconds / 60) % 60;
+    const duration = [hours && hours + " 小时", minutes && minutes + " 分钟",
+      (seconds % 60 || !seconds) ? seconds % 60 + " 秒" : ""].filter(Boolean).join(" ");
+    details.push(action + "时长 " + duration);
+  }
+  const last = metric(stats.lastReadAt, 253402271999);
+  if (last) details.push("上次" + action + " " + new Date((last + 28800) * 1000).toISOString().slice(0,16).replace("T"," ") + "（北京时间）");
+  return details.join(" · ");
+}
+// Keep the snapshot's six-field note format. No remote identifiers, deletion
+// keys, sync timestamps or account-level statistics belong in the public DB.
+function publishedReading(book) {
+  const share = book.wereadSharing;
+  if (book.source !== "weread-shelf" || !share) return [];
+  const result = [];
+  if (share.stats === true && !share.statsDeleted && book.readingStats) {
+    const content = publishedReadingStats(book.readingStats, book.medium === "audio");
+    if (content) result.push({title:"微信读书阅读统计", chapter:"", kind:"note", content, quote:"", tags:[]});
+  }
+  for (const n of book.wereadNotes || []) {
+    if (n.kind === "highlight" && share.highlights === true)
+      result.push({title:"微信读书划线", chapter:n.chapter, kind:n.kind, content:"", quote:n.quote, tags:[]});
+    if (n.kind === "thought" && share.thoughts === true)
+      result.push({title:"微信读书想法", chapter:n.chapter, kind:n.kind, content:n.content, quote:"", tags:[]});
+  }
+  return result;
+}
 async function snapshot(rows, notes, db, pending) {
   const selected = rows.filter(b => b.public === true && b.source !== "weread");
   const covers = await resolveCovers(selected, db, pending);
@@ -838,7 +908,7 @@ async function snapshot(rows, notes, db, pending) {
     description: b.description, coverUrl: coverPattern.test(b.coverUrl) ? b.coverUrl : covers.get(b.coverUrl) || "",
     doubanUrl: b.doubanUrl, doubanRating: b.doubanRating, ratingUpdatedAt: b.ratingUpdatedAt,
     review: publishedReview(b), articleUrl: b.articleUrl, medium: b.medium || "paper", location: b.location || "",
-    notes: linked.get(b.id) || []
+    notes: [...(linked.get(b.id) || []), ...publishedReading(b)]
   }));
   const value = JSON.stringify(books);
   if (new TextEncoder().encode(value).length > 1800000) fail("公开数据超过 1.8 MB，请缩减后再发布。", 413);
@@ -1770,6 +1840,7 @@ async function pages(env, api, key2, initial, cursor, nextValue, maxPages = 35) 
   let params = initial;
   for (let page = 0; page < maxPages; page++) {
     const result = await call(env, api, params);
+    if (initial.bookid && !matchesBookId(result,initial.bookid)) throw failure2(message);
     rows.push(...entries(result[key2]));
     if (result.hasMore == null || Number(result.hasMore) === 0) return rows;
     if (Number(result.hasMore) !== 1) throw failure2(message);
@@ -1869,12 +1940,27 @@ function mine(env, bookId, limit) {
 function matchesBookId(row, bookId) {
   return [row.bookId, row.bookid, row.book?.bookId].every(value => value == null || id(value) === bookId);
 }
+function hiddenEntry(row) {
+  return ["secret","isSecret","private","isPrivate","deleted","isDeleted","hidden","isHidden"]
+    .some(k => row[k] != null && ![0,"0",false].includes(row[k]));
+}
+function isReply(row) {
+  return ["parentReviewId","replyToReviewId"].some(k => ![undefined,null,0,"0",""].includes(row[k]));
+}
+function hasChapter(entry) {
+  return ["chapterUid","chapterIdx","chapterId"].some(k => ![undefined,null,0,"0",""].includes(entry[k])) ||
+    ["chapterName","abstract","range","markText"].some(k => entry[k] != null && String(entry[k]).trim());
+}
 async function notes(env, bookId) {
   if (!/^[a-zA-Z0-9_-]{1,160}$/.test(bookId)) throw failure2("\u8BF7\u9009\u62E9\u4E00\u672C\u5FAE\u4FE1\u8BFB\u4E66\u7535\u5B50\u4E66\u3002", 400);
   const [marks, reviews] = await Promise.all([
     call(env, "/book/bookmarklist", { bookId }),
     mine(env, bookId)
   ]);
+  return {notes: collectNotes(bookId, marks, reviews)};
+}
+__name(notes, "notes");
+function collectNotes(bookId, marks, reviews, forShelf = false) {
   // Only consume the owner's highlights and "mine" reviews for this request.
   // Never flatten comments, quoted reviews or other users' popular highlights.
   const matchesBook = row => matchesBookId(row, bookId);
@@ -1894,15 +1980,24 @@ async function notes(env, bookId) {
     const timestamp = metric(item.createTime, 253402300799);
     const chapterIdx = metric(item.chapterIdx) ?? chapter?.index ?? Number.MAX_SAFE_INTEGER;
     const start = metric(text2(item.range).match(/^(\d+)(?:-|$)/)?.[1]) ?? Number.MAX_SAFE_INTEGER;
-    const key = externalId || JSON.stringify([kind, item.chapterUid, chapterIdx, chapterName, item.range, timestamp, content, quote, star]);
+    // A missing chapter lookup on retry must not change a deletion key.
+    const key = externalId || JSON.stringify([bookId, kind, item.chapterUid, item.chapterIdx, item.chapterName, item.range, timestamp, content, quote, star]);
     if (known.has(key)) return;
     known.add(key);
+    const createdAt = timestamp ? new Date(timestamp * 1000).toISOString() : "";
+    if (forShelf) {
+      // Never copy the abstract into a thought: hiding/deleting a highlight
+      // must also remove its text if the owner keeps the accompanying thought.
+      ordered.push({chapterIdx, start, note:{key, kind, chapter:optional(chapterName,400),
+        content:optional(content,60000), quote:optional(quote,30000), createdAt}});
+      return;
+    }
     const note = {
       title: text2(marks.book?.title),
       content,
       quote,
       chapter: chapterName,
-      createdAt: timestamp ? new Date(timestamp * 1000).toISOString() : "",
+      createdAt,
       star,
       tags: [],
       externalId,
@@ -1915,6 +2010,7 @@ async function notes(env, bookId) {
   __name(add, "add");
   for (const entry of entries(marks.updated)) {
     if (Number(entry.type ?? 1) !== 1 || !matchesBook(entry)) continue;
+    if (forShelf && hiddenEntry(entry)) continue;
     add(entry, "highlight", id(entry.bookmarkId), "", text2(entry.markText));
   }
   for (const row of reviews) {
@@ -1922,12 +2018,13 @@ async function notes(env, bookId) {
     const entry = row.review;
     if (!entry || typeof entry !== "object" || Array.isArray(entry)) throw failure2(message);
     if (!matchesBook(entry)) continue;
-    add(entry, "thought", id(entry.reviewId), text2(entry.content), text2(entry.abstract));
+    if (forShelf && (hiddenEntry(row) || hiddenEntry(entry) || isReply(row) || isReply(entry) ||
+        !hasChapter(entry) || !text2(entry.content))) continue;
+    add(entry, "thought", id(entry.reviewId), text2(entry.content), forShelf ? "" : text2(entry.abstract));
   }
   ordered.sort((a,b) => a.chapterIdx - b.chapterIdx || a.start - b.start);
-  return { notes: ordered.map(row => row.note) };
+  return ordered.map(row => row.note);
 }
-__name(notes, "notes");
 const statPeriods = ["weekly", "monthly", "annually", "overall"];
 const shelfId = /^(?:album:)?[a-zA-Z0-9_-]{1,160}$/;
 
@@ -2165,15 +2262,11 @@ function fillShelfFields(item, fields) {
 // A book review needs a positive signal, not just an empty chapter name.
 function personalBookReviews(rows, bookId) {
   const reviews = new Map();
-  const hidden = row => ["secret","isSecret","private","isPrivate","deleted","isDeleted","isHidden"]
-    .some(key => row[key] != null && ![0,"0",false].includes(row[key]));
   for (const row of rows) {
     const entry = row.review;
     if (!entry || typeof entry !== "object" || Array.isArray(entry)) throw failure2(message);
-    if (!matchesBookId(row,bookId) || !matchesBookId(entry,bookId) || hidden(row) || hidden(entry)) continue;
-    if (["chapterUid","chapterIdx","chapterId","parentReviewId","replyToReviewId"].some(k =>
-        ![undefined,null,0,"0",""].includes(entry[k])) ||
-        ["chapterName","abstract","range","markText"].some(k => entry[k] != null && String(entry[k]).trim())) continue;
+    if (!matchesBookId(row,bookId) || !matchesBookId(entry,bookId) || hiddenEntry(row) || hiddenEntry(entry) ||
+        isReply(row) || isReply(entry) || hasChapter(entry)) continue;
     const star = metric(entry.star,5);
     const finished = [false,true,"0","1",0,1].includes(entry.isFinish);
     const content = text2(entry.content);
@@ -2218,17 +2311,63 @@ function readerRatings(info, summary) {
   return lines.join("\n");
 }
 
-async function fetchBookReviews(env, bookId, old, notices, maxPages) {
-  const [personal, summary] = await Promise.all([
-    old?.wereadReviewEdited ? null : mine(env, bookId, maxPages).then(rows => personalBookReviews(rows, bookId))
-      .catch(() => { notices.add("部分整书评价未能完整读取，已保留原有评价。可单独勾选该书重试。"); return null; }),
-    old?.wereadRatingInfoEdited ? null : call(env,"/review/list",{bookId,count:1})
+async function shelfAnnotations(bookId, marks, rows, old, notices) {
+  const previous = old?.wereadNotes || [];
+  const removed = new Set(old?.wereadRemoved);
+  if (!marks && !rows) return previous;
+  try {
+    const notes = collectNotes(bookId, marks || {updated:[]}, rows || [], true);
+    const result = [];
+    const chapters = new Map(previous.map(n => [n.key,n.chapter]));
+    for (const note of notes) {
+      const key = await hash(note.key);
+      if (removed.has(key)) continue;
+      if (!marks && !note.chapter) note.chapter = chapters.get(key) || "";
+      result.push({...note, key});
+    }
+    // An unavailable endpoint is different from a successful empty list.
+    if (!marks) result.push(...previous.filter(n => n.kind === "highlight"));
+    if (!rows) result.push(...previous.filter(n => n.kind === "thought"));
+    // Leave space in the D1 row for the rest of the book and future edits.
+    if (new TextEncoder().encode(JSON.stringify([result,old?.wereadRemoved])).length > 1_200_000)
+      throw failure2(message);
+    return result;
+  } catch {
+    notices.add("部分微信读书笔记过长或格式异常，已保留原有笔记。");
+    return previous;
+  }
+}
+
+async function fetchBookReading(env, bookId, old, notices, options) {
+  const {includeReviews, sharing, maxPages} = options;
+  const wantPersonal = includeReviews && !old?.wereadReviewEdited;
+  // Chapter thoughts and whole-book reviews use the same paginated owner feed.
+  const [rows, marks, summary] = await Promise.all([
+    sharing || wantPersonal ? mine(env, bookId, maxPages).catch(() => null) : null,
+    sharing ? call(env,"/book/bookmarklist",{bookId}).then(data => {
+      if (!matchesBookId(data,bookId) || Number(data.hasMore || 0) !== 0) throw failure2(message);
+      entries(data.updated);
+      return data;
+    }).catch(() => null) : null,
+    !includeReviews || old?.wereadRatingInfoEdited ? null : call(env,"/review/list",{bookId,count:1})
       .then(data => {
         if (!matchesBookId(data,bookId)) throw failure2(message);
         return data;
       }).catch(() => { notices.add("部分微信读书点评统计暂不可用。"); return null; })
   ]);
-  return {personal,summary};
+  let personal = null;
+  if (wantPersonal) {
+    try {
+      if (rows) personal = personalBookReviews(rows, bookId);
+    } catch { /* Malformed or oversized review. Keep the previous version. */ }
+    if (personal === null) notices.add("部分整书评价未能完整读取，已保留原有评价。可单独勾选该书重试。");
+  }
+  if (sharing && !marks) notices.add("部分划线未能完整读取，已保留原有划线。");
+  if (sharing && !rows) notices.add("部分章节想法未能完整读取，已保留原有想法。可单独勾选该书重试。");
+  return {
+    reviews: includeReviews ? {personal,summary} : null,
+    annotations: sharing ? await shelfAnnotations(bookId, marks, rows, old, notices) : null
+  };
 }
 
 function applyBookReviews(item, info, reviews) {
@@ -2244,14 +2383,15 @@ function applyBookReviews(item, info, reviews) {
 }
 
 async function syncShelfBook(env, row, old, notices, catalog, options) {
-  const {publishNew, publishExisting, includeReviews, maxPages} = options;
+  const {publishNew, publishExisting, includeReviews, sharing} = options;
   const audio = row.medium === "audio";
   const bookId = row.externalId;
-  let detail, reviews, metadata = {};
+  let detail, reading, metadata = {};
   if (audio) {
     const albumId = bookId.slice(6);
     const album = await call(env, "/album/info", {albumId}).catch(() => null);
-    if (album?.albumInfoExtra && (!album.albumInfo?.albumId || id(album.albumInfo.albumId) === albumId)) {
+    if (album?.albumInfoExtra && [album.albumId,album.albumInfo?.albumId,album.albumInfoExtra.albumId]
+        .every(value => value == null || id(value) === albumId)) {
       detail = album.albumInfoExtra;
       metadata = album.albumInfo || {};
     }
@@ -2260,10 +2400,10 @@ async function syncShelfBook(env, row, old, notices, catalog, options) {
     const [progress, info, fetched] = await Promise.all([
       call(env, "/book/getprogress", {bookId}).catch(() => null),
       needInfo ? call(env, "/book/info", {bookId}).catch(() => null) : null,
-      includeReviews ? fetchBookReviews(env,bookId,old,notices,maxPages) : null
+      includeReviews || sharing ? fetchBookReading(env,bookId,old,notices,options) : null
     ]);
-    reviews = fetched;
-    if (progress?.book && (!progress.bookId || id(progress.bookId) === bookId)) detail = progress.book;
+    reading = fetched;
+    if (progress?.book && matchesBookId(progress,bookId) && matchesBookId(progress.book,bookId)) detail = progress.book;
     if (needInfo) {
       if (info && id(info.bookId) === bookId) metadata = info;
       else notices.add("部分出版信息未能获取，已保留书架资料。");
@@ -2289,8 +2429,16 @@ async function syncShelfBook(env, row, old, notices, catalog, options) {
   if (catalog && old?.doubanUrl && item.isbn && item.isbn === fields.isbn) item = fillShelfFields(item, fields);
   const enriched = item !== (old || beforeDouban);
   const beforeReviews = item;
-  item = applyBookReviews(item, metadata, reviews);
+  item = applyBookReviews(item, metadata, reading?.reviews);
   const reviewed = item !== beforeReviews;
+  if (sharing) {
+    // A shelf-wide default cannot undo the owner's earlier per-book opt-out.
+    const settings = {...old?.wereadSharing};
+    for (const key of ["highlights","thoughts","stats"]) settings[key] = sharing[key] && settings[key] !== false;
+    if (JSON.stringify(settings) !== JSON.stringify(old?.wereadSharing)) item = {...item,wereadSharing:settings};
+    if (reading?.annotations && JSON.stringify(reading.annotations) !== JSON.stringify(old?.wereadNotes))
+      item = {...item,wereadNotes:reading.annotations};
+  }
   if (old && publishExisting && !row.secret && !old.public) item = {...item,public:true};
   const progress = audio ? null : metric(detail?.progress, 100);
   const readTime = metric(audio ? detail?.listenTime : detail?.recordReadingTime);
@@ -2311,11 +2459,18 @@ async function syncShelfBook(env, row, old, notices, catalog, options) {
   const finished = !audio && (row.status === "finished" || readingStats.progress === 100);
   const started = readingStats.progress > 0 || readingStats.readTime > 0 || row.status === "reading";
   const status = finished ? "finished" : started ? "reading" : row.status;
-  return {item:{...item, status, readingStats, updatedAt:now}, enriched, rated, reviewed};
+  const next = {...item, status, updatedAt:now};
+  if (!item.wereadSharing?.statsDeleted) next.readingStats = readingStats;
+  return {item:next, enriched, rated, reviewed};
 }
 
 async function importShelf(env, {ids, updateOnly = false, enrich = !updateOnly,
-    publishNew = true, publishExisting = false, includeReviews = !updateOnly}) {
+    publishNew = true, publishExisting = false, includeReviews = !updateOnly,
+    shareHighlights, shareThoughts, shareStats}) {
+  const flags = [shareHighlights, shareThoughts, shareStats];
+  if (flags.some(v => v !== undefined && typeof v !== "boolean")) fail("请检查微信读书公开设置。");
+  const sharing = !updateOnly || enrich || flags.some(v => v !== undefined)
+    ? {highlights:shareHighlights ?? true, thoughts:shareThoughts ?? true, stats:shareStats ?? true} : null;
   if (!Array.isArray(ids) || !ids.length || ids.length > 10 || typeof updateOnly !== "boolean" || typeof enrich !== "boolean" ||
       typeof publishNew !== "boolean" || typeof publishExisting !== "boolean" || typeof includeReviews !== "boolean" ||
       ids.some(key => typeof key !== "string" || !shelfId.test(key))) fail("请每批选择 1 至 10 本微信读书书目。");
@@ -2325,7 +2480,7 @@ async function importShelf(env, {ids, updateOnly = false, enrich = !updateOnly,
   const keys = [...new Set(ids)], notices = new Set(), changes = [];
   const catalog = enrich ? shelfCatalog(notices) : null;
   // Reserve room for the rest of a batch. A single-book retry can use full pagination.
-  const options = {publishNew, publishExisting, includeReviews, maxPages:keys.length === 1 ? 35 : 5};
+  const options = {publishNew, publishExisting, includeReviews, sharing, maxPages:keys.length === 1 ? 35 : 5};
   const resolve = async key => {
     const row = available.get(key), previous = current.get(key);
     if (!row || (updateOnly && !previous)) {
@@ -2501,7 +2656,7 @@ async function handle(req, env) {
     if (path === "/api/state" || path === "/api/export") {
       const [books, notes2] = await Promise.all([records(env.DB, "books"), records(env.DB, "notes")]);
       if (path === "/api/export") {
-        const backupBooks = books.map(({readingStats, ...record}) => record);
+        const backupBooks = books.map(({readingStats, wereadNotes, ...record}) => record);
         return json({
           format: 1,
           createdAt: (new Date()).toISOString(),

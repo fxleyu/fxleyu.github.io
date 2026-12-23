@@ -1,5 +1,6 @@
 import { $, all, esc, join, field, area, select, day, today, state, statuses, media, normalize, api, safeLink,
   bindTask, bindDelete, formDialog, report, saved, addRows } from './common.js';
+import { readingInfo } from './reading.js';
 
 export function isbn13(input) {
   const n = String(input||'').normalize('NFKC').replace(/[‐‑‒–—−]/g,'-')
@@ -208,6 +209,50 @@ function showImage(root,image) {
   $('.reference img',root).src=image;
   $('.reference button',root).onclick=e=>e.currentTarget.classList.toggle('zoom');
 }
+function sharingControls(book) {
+  const sharing=book.wereadSharing;
+  const notes=book.wereadNotes||[];
+  const audio=book.externalId?.startsWith('album:');
+  const toggle=(key,label)=>`<label class="check"><input type="checkbox" data-share="${key}" ${sharing?.[key]?'checked':''}>公开${label}</label>`;
+  return `<h3>微信读书 · 随书公开</h3>
+    <div class="shelf-options">
+      <div class="share-options">
+        ${audio?'':toggle('highlights','划线')+toggle('thoughts','章节想法')}
+        ${toggle('stats','单本阅读统计')}
+      </div>
+      ${readingInfo(book)}
+      ${!sharing?'<small>此书尚未设置分享范围。重新从微信书架导入时，可选择随书公开的内容。</small>':''}
+      ${sharing?.statsDeleted?'<small>如要恢复统计，勾选公开单本阅读统计并保存，再更新进度。</small>':''}
+      <small>关闭分享会保留馆内副本。删除仅影响馆内副本，后续同步不会自动恢复。已公开的内容需重新发布才能撤下。</small>
+    </div>
+    ${book.readingStats?'<label class="check remove-copy"><input type="checkbox" data-remove-stats>删除本书的馆内阅读统计并停止同步统计</label>':''}
+    ${notes.length?`<details class="reading-copies">
+      <summary>查看和删除划线与章节想法 · ${notes.length} 条</summary>
+      <div>${notes.map((n,i)=>`<div class="note">
+        <small>${join([n.kind==='highlight'?'划线':'章节想法',n.chapter,day(n.createdAt)])}</small>
+        ${n.quote?`<blockquote>${esc(n.quote)}</blockquote>`:''}
+        ${n.content?`<p class="prose">${esc(n.content)}</p>`:''}
+        <label class="check remove-copy"><input type="checkbox" data-remove-note="${esc(n.key)}">删除第 ${i+1} 条馆内副本</label>
+      </div>`).join('')}</div>
+    </details>`:''}`;
+}
+function applySharingChanges(data,d) {
+  // Send only the owner's choices, never the synchronized copies.
+  delete data.wereadNotes;
+  delete data.wereadRemoved;
+  delete data.readingStats;
+  const controls=all('[data-share]',d);
+  data.removeWereadNotes=all('[data-remove-note]:checked',d).map(el=>el.dataset.removeNote);
+  data.deleteReadingStats=!!$('[data-remove-stats]:checked',d);
+  if (data.wereadSharing || data.deleteReadingStats || controls.some(el=>el.checked||el.dataset.changed)) {
+    const {highlights=false,thoughts=false}=data.wereadSharing||{};
+    data.wereadSharing={highlights,thoughts,stats:false};
+    for (const el of controls) data.wereadSharing[el.dataset.share]=el.checked;
+  }
+  const count=data.removeWereadNotes.length;
+  if (!count&&!data.deleteReadingStats) return true;
+  return confirm(`确认删除${join([count?count+' 条微信读书笔记':'',data.deleteReadingStats?'本书的阅读统计':''])}？仅删除馆内副本，微信读书原始记录不变。`);
+}
 export function editBook(book = {}, replace, options = {}) {
   const editing = Boolean(book.id);
   const privateOnly = book.source==='weread';
@@ -281,8 +326,9 @@ export function editBook(book = {}, replace, options = {}) {
         ${area('原创短评','review',book.review)}
         ${field('关联文章','articleUrl',book.articleUrl,'placeholder="主页文章地址"','wide')}
       </div>
+      ${book.source==='weread-shelf'?sharingControls(book):''}
       <label class="check"><input type="checkbox" name="public" ${book.public?'checked':''}>列入下次公开发布</label>
-      <p class="muted">确认发布后，读者能看到这本书的封面、载体、评价、原创短评、藏本位置及所有关联笔记。保存只更新馆内数据。</p>`}`;
+      <p class="muted">确认发布后，读者能看到这本书的封面、载体、评价、原创短评、藏本位置、馆内关联笔记及勾选公开的微信读书内容。保存只更新馆内数据。</p>`}`;
   const d = formDialog(editing?'编辑藏书':replace?'核对版本':'手动录入',body,replace?'确定版本':editing?'保存修改':'确认入库',async values => {
     if (encodingCover) throw Error('请等待封面处理完毕。');
     values.title = values.title.trim();
@@ -297,6 +343,7 @@ export function editBook(book = {}, replace, options = {}) {
       data.ratingUpdatedAt = rating ? values.ratingUpdatedAt||today() : '';
       if (verifyEdition && !confirm('书目信息已修改。请确认保留的出版信息、封面和豆瓣条目属于这个版本。继续保存？')) return false;
     }
+    if (book.source==='weread-shelf'&&!applySharingChanges(data,d)) return false;
     if (replace) replace(data);
     else if (editing) { await api(path,data,'PUT'); await saved('已保存修改'); }
     else await addRows('books',[data]);
@@ -304,6 +351,17 @@ export function editBook(book = {}, replace, options = {}) {
   showImage(d,options.image);
   if (editing) bindDelete(d,path,`确定从馆内删除《${book.title}》？公开书目还需重新发布才能撤下。`);
   if (privateOnly) return;
+  for (const el of all('[data-share]',d)) el.onchange=()=>{el.dataset.changed='1';};
+  const removeStats=$('[data-remove-stats]',d);
+  if (removeStats) {
+    const stats=$('[data-share=stats]',d);
+    let previous=stats.checked;
+    removeStats.onchange=()=>{
+      if (removeStats.checked) previous=stats.checked;
+      stats.disabled=removeStats.checked;
+      stats.checked=!removeStats.checked&&previous;
+    };
+  }
   const f = $('form',d).elements;
   const target=$('#matches',d);
   const query=$('#lookup',d);
