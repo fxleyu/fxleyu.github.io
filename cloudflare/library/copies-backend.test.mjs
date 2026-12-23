@@ -236,6 +236,17 @@ test('one normalized ISBN has one stored edition, distinct copy IDs and independ
   assert.deepEqual(editionRows(DB),[]);
 });
 
+test('the client cannot redirect a holding by supplying the private edition ID',async t=>{
+  const {api,DB,seed,books}=setup(t);
+  const [first,second]=await seed(editions.slice(0,2));
+  const [a,b]=editionRows(DB);
+  await api('books/'+first.id,{...first,editionId:b.id,location:'书房'},200,'PUT');
+  assert.equal(JSON.parse(storedCopies(DB)[0].payload).editionId,a.id);
+  await api('books/'+second.id,{...second,editionId:a.id,isbn:''},200,'PUT');
+  assert.deepEqual((await books()).map(copy=>copy.isbn),[first.isbn,'']);
+  assert.deepEqual(editionRows(DB),[a]);
+});
+
 test('migration and rollback retain old slugs, notes, external IDs and independent visibility',async t=>{
   const {api,DB,books}=setup(t);
   const original=[{...paper,isbn:'0-306-40615-2'},{...digital,source:'weread-shelf',externalId:'remote'},audio];

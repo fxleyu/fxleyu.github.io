@@ -651,7 +651,7 @@ function asBook(data, old = null, restore = false) {
   return {
     id: id2,
     slug,
-    // Only the explicit grouping operation can change a saved association.
+    // A correction to an existing ISBN leaves the old edition's group.
     ...(old?.workId && (!old.isbn || old.isbn === isbn) ? {workId:old.workId} : {}),
     title,
     author: optional(data.author, 500),
@@ -1037,7 +1037,9 @@ async function change(db, table, id2, body, method) {
     if (body.updatedAt && old.updatedAt !== body.updatedAt) fail("\u8BB0\u5F55\u5DF2\u53D8\u5316\uFF0C\u8BF7\u5237\u65B0\u91CD\u8BD5\u3002", 409);
     if (table === "books") {
       const b = asBook(body, old);
-      if (old.isbn && !b.isbn) b.editionId=null;
+      // Only the persisted payload needs an explicit detach marker. Do not
+      // accept edition IDs from a client, or pass them to copy matching.
+      const payload = old.isbn && !b.isbn ? {...b, editionId:null} : b;
       // A legacy identity may lack the medium, or only index the ISBN. Check
       // both identifiers in the same statement when changing the edition.
       const check = (b.isbn || b.doubanUrl) &&
@@ -1047,7 +1049,7 @@ async function change(db, table, id2, body, method) {
           AND coalesce(json_extract(other.payload,'$.medium'),'paper')=?
           AND (e.isbn=? OR ((e.id IS NULL OR ? IS NULL) AND json_extract(other.payload,'$.doubanUrl')=?)))`;
       update = db.prepare("UPDATE books SET identity=?,payload=? WHERE id=? AND payload=?" + (check ? overlap : ""))
-        .bind(bookKey(b), JSON.stringify(b), id2, prev.payload, ...(check ? [id2,b.medium,b.isbn||null,b.isbn||null,b.doubanUrl||null] : []));
+        .bind(bookKey(b), JSON.stringify(payload), id2, prev.payload, ...(check ? [id2,b.medium,b.isbn||null,b.isbn||null,b.doubanUrl||null] : []));
     } else {
       const n = asNote(body, old, false, new Map());
       update = db.prepare("UPDATE notes SET identity=?,book_id=?,payload=? WHERE id=? AND payload=?").bind(await noteKey(n), n.bookId || null, JSON.stringify(n), id2, prev.payload);
