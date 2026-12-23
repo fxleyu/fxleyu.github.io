@@ -7,6 +7,9 @@ export const normalize = value => String(value ?? '').normalize('NFKC').toLowerC
 export const matches = (values, q) => values.some(v => normalize(v).includes(normalize(q)));
 export const join = values => values.filter(v => v !== '' && v != null).map(esc).join(' · ');
 export const statuses = {reading:'在读', unread:'想读', finished:'已读', paused:'暂停', unknown:'未标记'};
+export function statusLabel(book) {
+  return book.status==='unread' && /^douban-\d+$/.test(book.slug) ? '未读' : statuses[book.status] || '未标记';
+}
 export const kinds = {note:'笔记', highlight:'划线', thought:'想法'};
 export const media = {paper:'纸书', ebook:'电子书', audio:'有声书'};
 export const sourceNames = {manual:'手动', history:'旧文', photo:'照片', weread:'微信读书', 'weread-shelf':'微信读书', file:'文件'};
@@ -63,7 +66,8 @@ export async function api(path, body, method = body === undefined ? 'GET' : 'POS
     for (const modal of all('dialog')) modal.close();
     $('#workspace').hidden = true;
     $('#loading').hidden = false;
-    throw Error('登录已过期，请重新加载。');
+    $('#loading').innerHTML='登录已过期。重新登录后请先核对刚才的操作是否已保存。 <a href="/auth/login">重新登录</a>　<a href="https://fxleyu.github.io/library/">返回公开书架</a>';
+    throw Error('登录已过期。重新登录后请核对保存结果。');
   }
   if (response.status === 204 || (path === '/auth/logout' && response.ok)) return {};
   const data = await response.json().catch(() => { throw Error('无法读取服务响应，请重新登录或稍后重试。'); });
@@ -72,9 +76,9 @@ export async function api(path, body, method = body === undefined ? 'GET' : 'POS
 }
 
 export async function refresh() {
-  const data = await api('/api/state');
+  const data = await api('/api/state?deferLive=1');
   if (!data.user || !Array.isArray(data.books) || !Array.isArray(data.notes)) throw Error('未能验证馆主身份。');
-  Object.assign(state,data);
+  Object.assign(state,data,{publication:null});
   window.dispatchEvent(new Event('librarychange'));
 }
 export async function saved(message) {

@@ -24,12 +24,13 @@ export function groupNotes(rows, catalog) {
   rows.forEach((note,index)=>{
     const book=catalog.get(note.bookId);
     const id=book?.id;
-    if (!groups.has(id)) groups.set(id,{book,count:0,chapters:new Map(),latest:'',hasCopies:false});
+    if (!groups.has(id)) groups.set(id,{book,count:0,kindCounts:{note:0,highlight:0,thought:0},chapters:new Map(),latest:'',hasCopies:false});
     const group=groups.get(id);
     const chapter=(note.chapter||'').trim();
     if (!group.chapters.has(chapter)) group.chapters.set(chapter,[]);
     group.chapters.get(chapter).push(index);
     group.count++;
+    group.kindCounts[Object.hasOwn(kinds,note.kind)?note.kind:'note']++;
     if (note.createdAt>group.latest) group.latest=note.createdAt;
     if (book&&note.source==='weread-shelf') group.hasCopies=true;
   });
@@ -49,7 +50,7 @@ export function editNote(note = {}) {
       ${area('想法 / 正文','content',note.content,5)}
       ${field('标签','tags',note.tags?.join('，'),'placeholder="用逗号分隔"','wide')}
       ${field('原文链接','sourceUrl',note.sourceUrl,'placeholder="https://…"','wide')}
-    </div><p class="muted">关联已选公开图书的笔记将在确认发布时随书公开，含书摘和标签。未关联的笔记不会公开。</p>`,
+    </div><p class="muted">发布这本书时，笔记正文、书摘和标签会一同公开。未关联图书的笔记仅自己可见。</p>`,
     '保存笔记', async values => {
       if (!values.content.trim()&&!values.quote.trim()) throw Error('请填写正文或书摘。');
       const data={...note,...values,tags:parseTags(values.tags),source:note.source||'manual'};
@@ -66,11 +67,12 @@ export function parseNotes(text, format = 'auto') {
     let data;
     try { data=JSON.parse(text); }
     catch { throw Error('JSON 格式不正确。如需按原文导入，请选择纯文本。'); }
+    if (data?.format==='weread-notes-v1') throw Error('这是微信笔记导出文件。请在「微信读书」选书同步划线和想法。');
     const list=Array.isArray(data)?data:data?.notes;
     if (!Array.isArray(list)) throw Error('请选择 JSON 数组或包含 notes 数组的文件。');
     return list.map(n=>{
       if (typeof n==='string') n={content:n};
-      if (n?.source==='weread') throw Error('微信读书笔记文件仅供导出，请从文件中移除。整书评价可从微信书架导入。');
+      if (n?.source==='weread') throw Error('请在「微信读书」选书同步微信笔记。');
       if (!n || ![n.content,n.quote,n.text].some(v=>typeof v==='string'&&v.trim())) throw Error('有记录缺少有效的 content、text 或 quote 字段。');
       return {title:n.title||n.bookTitle||'',chapter:n.chapter||'',kind:Object.hasOwn(kinds,n.kind)?n.kind:'note',
         quote:n.quote||'',content:n.content||n.text||'',tags:Array.isArray(n.tags)?n.tags:[],sourceUrl:n.sourceUrl||'',
@@ -101,7 +103,7 @@ function previewNotes(notes, id='', title='') {
   const d = formDialog('核对笔记',`
     ${title?'《'+esc(title)+'》 · ':''}共 ${notes.length} 条
     ${bookPicker(id)}
-    <p class="muted">所选笔记会关联同一本书，留空则不关联。请只导入自有内容。</p>
+    <p class="muted">所选笔记会关联到同一本书，发布这本书时一同公开。留空则仅自己可见。</p>
     <label class="check"><input type="checkbox" data-all checked>全选</label>
     ${notes.map((n,i)=>`<label class="choice">
       <input type="checkbox" data-note="${i}" checked>
@@ -119,7 +121,7 @@ function previewNotes(notes, id='', title='') {
 }
 
 export function importNotes() {
-  const d = formDialog('导入笔记',`
+  const d = formDialog('从文件或文本导入',`
     <label class="field">选择文件<input type="file" accept=".txt,.md,.markdown,.json"></label>
     ${select('解析方式','format',{auto:'自动识别',markdown:'Markdown',txt:'纯文本',json:'JSON'},'auto')}
     ${area('或粘贴文字','text','',9)}
@@ -157,10 +159,10 @@ export function readingInfo(book) {
   if (book.wereadSharing?.statsDeleted) return '<small>微信读书 · 已删除本书统计，停止同步统计</small>';
   if (!stats) return book.source==='weread-shelf'?'<small class="reading-info">微信读书 · 暂未同步进度</small>':'';
   const audio=book.medium==='audio';
-  const time=duration(stats.readTime), last=timestamp(stats.lastReadAt), synced=timestamp(stats.syncedAt);
+  const time=stats.readTime>0?duration(stats.readTime):'', last=timestamp(stats.lastReadAt), synced=timestamp(stats.syncedAt);
   const summary=join([
     !audio&&Number.isFinite(stats.progress)?'进度 '+stats.progress+'%':'',
-    time?(audio?'收听 ':'阅读 ')+time:'',
+    time?(audio?'收听 ':'阅读 ')+time:stats.readTime==null?'时长未获取':'',
     last?'上次'+(audio?'收听 ':'阅读 ')+last:''
   ]);
   return `<small class="reading-info" title="${synced?'同步于 '+esc(synced):''}">微信读书 · ${summary||'暂无进度数据'}</small>`;
@@ -204,13 +206,17 @@ function statsView(root) {
   sync();
 }
 
-function ratingHistory() {
-  const stages={isbn:'ISBN 查询',detail:'豆瓣详情',suggest:'豆瓣搜索',match:'版本核对',library:'馆内记录'};
+export function ratingResult(code) {
   const results={
     rated:'已补齐评分',timeout:'查询超时',network:'连接失败',limited:'访问受限',http:'请求失败',
     invalid:'无法读取条目',unrated:'豆瓣尚无评分',mismatch:'版本不符',ambiguous:'多个版本待确认',
     not_found:'未找到条目',insufficient:'缺少核对依据',budget:'本批查询次数已用完',conflict:'藏书有变动，请重试'
   };
+  return Object.hasOwn(results,code)?results[code]:'未核实评分';
+}
+
+export function ratingHistory() {
+  const stages={isbn:'ISBN 查询',detail:'豆瓣详情',suggest:'豆瓣搜索',match:'版本核对',library:'馆内记录'};
   const titles=new Map(state.books.map(b=>[b.id,b.title]));
   const checks=[...(state.ratingChecks||[])].sort((a,b)=>Date.parse(b.checkedAt)-Date.parse(a.checkedAt)).slice(0,50);
   return `<details class="plain rating-history">
@@ -218,20 +224,20 @@ function ratingHistory() {
     ${checks.map(c=>{
       const info=join([timestamp(c.checkedAt),stages[c.stage],c.status?'HTTP '+c.status:'',
         Number.isFinite(c.elapsedMs)?c.elapsedMs+' 毫秒':'',Number.isFinite(c.attempts)?'请求 '+c.attempts+' 次':'']);
-      return `<p><strong>${esc(titles.get(c.bookId)||'已移除的图书')}</strong> · ${esc(results[c.code]||'未核实评分')}
+      return `<p><strong>${esc(titles.get(c.bookId)||'已移除的图书')}</strong> · ${esc(ratingResult(c.code))}
         <small>${info}</small></p>`;
     }).join('')||'<p class="muted">导入图书或补齐评分后，可在这里查看查询结果。</p>'}
   </details>`;
 }
 
-async function fillRatings(ids,button) {
+export async function fillRatings(ids,button,path='/api/weread/ratings') {
   let done=0, rated=0, skipped=0;
   const notices=new Set();
   try {
     while (done<ids.length) {
       const batch=ids.slice(done,done+3);
       button.textContent=`核对评分 ${done} / ${ids.length}`;
-      const result=await api('/api/weread/ratings',{ids:batch});
+      const result=await api(path,{ids:batch});
       done+=batch.length;
       rated+=result.rated;
       skipped+=result.skipped;
@@ -250,43 +256,100 @@ async function fillRatings(ids,button) {
   await saved([summary+'。',...notices].join(' '));
 }
 
+const syncLabels={highlights:'划线',thoughts:'章节想法',reviews:'我的整书评价',progress:'阅读进度'};
+function syncKeys(book) {
+  return book.medium==='audio'||book.externalId?.startsWith('album:')?['progress']:Object.keys(syncLabels);
+}
+function failedReading(book) {
+  return syncKeys(book).some(key=>book.wereadSync?.[key]?.status==='failed');
+}
+export function readingStatus(book,key) {
+  const status=book.wereadSync?.[key];
+  if (status?.status!=='failed'&&key==='progress'&&book.wereadSharing?.statsDeleted) return '统计已删除，停止同步统计';
+  if (status?.status!=='failed'&&key==='reviews'&&book.wereadReviewEdited) return '保留手动修改的评价';
+  const current=key==='progress'?!!book.readingStats:key==='reviews'?!!book.wereadReview:
+    (book.wereadNotes||[]).filter(n=>n.kind===(key==='highlights'?'highlight':'thought')).length;
+  if (!status) {
+    if (current) return typeof current==='number'?`已有 ${current} 条，尚未核对`:'已有记录，尚未核对';
+    return '未同步';
+  }
+  const success=timestamp(status.lastSuccessAt);
+  const count=Number.isInteger(status.count)?(key==='progress'?(status.count?'已获取':'暂无数据'):status.count+' 条'):'';
+  if (status.status==='failed') {
+    const previous=success?['沿用上次结果',count,success]:[current?'保留已有记录':'尚无成功记录'];
+    return ['读取失败',timestamp(status.attemptedAt),status.reason,...previous].filter(Boolean).join(' · ');
+  }
+  return ['已同步',count,success].filter(Boolean).join(' · ');
+}
+
+function syncHistory(imported,failed) {
+  if (!imported.length) return '';
+  const sorted=[...imported].sort((a,b)=>Number(failedReading(b))-Number(failedReading(a)));
+  return `<details class="sync-history">
+    <summary>逐书同步结果 <small>共 ${imported.length} 本${failed.length?`，${failed.length} 本有失败项`:''}</small></summary>
+    ${sorted.map(b=>`<div>
+      <strong>${esc(b.title)}</strong> <small>${join([media[b.medium],b.author])}</small>
+      ${b.wereadSync?.sourcePrivate&&b.public?'<small class="warning">微信已设为私密，本书仍在公开范围内。请到<a href="#publish">发布</a>核对。</small>':''}
+      <dl>${syncKeys(b).map(key=>`<dt>${syncLabels[key]}</dt>
+        <dd class="${b.wereadSync?.[key]?.status==='failed'?'warning':''}">${esc(readingStatus(b,key))}</dd>`).join('')}</dl>
+    </div>`).join('')}
+  </details>`;
+}
+
+export async function openShelf() {
+  if (!state.weread) throw Error('请先在管理服务中启用微信读书。');
+  const origin=$('.heading');
+  const data=await api('/api/weread/shelf',{});
+  if (!origin||origin.isConnected) chooseShelf(data);
+}
+
 export function weread(root,mode='monthly') {
   const imported=state.books.filter(b=>b.source==='weread-shelf'&&b.externalId);
-  const missing=[...new Set(imported.filter(b=>b.doubanRating==null&&(b.isbn||b.doubanUrl)).map(b=>b.externalId))];
+  const failed=imported.filter(failedReading);
+  const conflicts=imported.filter(b=>b.public&&b.wereadSync?.sourcePrivate);
+  const unrated=imported.filter(b=>b.doubanRating==null);
+  const missing=unrated.filter(b=>b.isbn||b.doubanUrl);
   const disabled=state.weread?'':'disabled';
-  root.insertAdjacentHTML('beforeend',`<section class="plain weread-stats">
-    <div class="split"><h2>阅读统计</h2>
+  root.insertAdjacentHTML('beforeend',`<section class="plain weread-shelf">
+    <div class="actions">
+      <button class="primary" id="shelf" ${disabled}>从微信书架选书</button>
+      ${imported.length?`<button id="sync-reading" ${disabled}>同步已有书（${imported.length} 本）</button>`:''}
+      <button id="notebooks" ${disabled}>查看与导出微信笔记</button>
+    </div>
+    ${state.weread?`<small>选书后可补充书目和豆瓣评分。新书默认列入下次发布，私密阅读除外。到<a href="#publish">发布</a>确认后才会公开。</small>
+      ${imported.length?'<small>同步已有书会更新阅读进度、状态、评价、划线和章节想法，保留原分享设置。</small>':''}
+      <small>导出直接读取微信读书，文件仅下载到本机。馆内副本可在<a href="#notes">阅读笔记</a>查看。</small>`:
+      '<p class="warning">连接未启用。请核对微信读书授权并在管理服务中启用连接。</p>'}
+    ${conflicts.length?`<p class="warning">${conflicts.length} 本书在微信已设为私密，仍在公开范围内。请到<a href="#publish">发布</a>核对是否撤下。</p>`:''}
+    ${failed.length?`<div class="split"><strong class="warning">${failed.length} 本书有内容未同步成功</strong>
+      <button id="retry-reading" ${disabled}>只重试失败项</button></div>`:''}
+    <div class="error" role="alert" hidden></div>
+    ${syncHistory(imported,failed)}
+    ${imported.length?`<div class="actions">
+      <button id="sync-books" ${disabled}>更新所有书的阅读进度和状态</button>
+      ${missing.length?`<button id="fill-ratings">补齐豆瓣评分（${missing.length} 本）</button>`:''}
+    </div>
+    ${unrated.length?`<details class="rating-missing">
+      <summary>微信藏书中 ${unrated.length} 本缺少豆瓣评分 · ${missing.length} 本可核对</summary>
+      ${unrated.map(b=>`<small>${esc(b.title)} · ${b.doubanUrl?'按豆瓣链接核对':b.isbn?'按 ISBN 核对':'请先在藏书中填写 ISBN 或豆瓣链接'}</small>`).join('')}
+    </details>`:'<small>已导入的微信藏书都有豆瓣评分。</small>'}`:''}
+  </section>
+  <section class="plain weread-stats">
+    <div class="split"><h2>账号阅读统计 <small>仅自己可见</small></h2>
       <div class="inline"><select id="stats-mode" aria-label="统计周期">${Object.entries(periods).map(([k,v])=>
         `<option value="${k}" ${k===mode?'selected':''}>${v}</option>`).join('')}</select>
         <button id="refresh-stats">刷新统计</button></div>
     </div>
     <dl data-stats></dl>
     <small data-stats-time aria-live="polite"></small>
-    <small>这里的账号汇总仅自己可见。导入图书时，单本的进度、阅读或收听时长、上次阅读或收听时间默认随书公开。</small>
-    <div class="error" role="alert" hidden></div>
-  </section>
-  <section class="plain weread-shelf">
-    <h2>微信书架</h2>
-    <p>${state.weread?'勾选电子书或有声书，补充书目、豆瓣评分和微信读书评价。新书默认列入下次公开发布，私密阅读除外。请到<a href="#publish">发布书架</a>核对并确认后再公开。':'连接未启用。请先核对微信读书授权并在管理服务配置连接。'}</p>
-    <div class="actions">
-      <button class="primary" id="shelf" ${disabled}>读取书架</button>
-      ${imported.length?`<button id="sync-books" ${disabled}>更新全部进度（${imported.length} 本）</button>`:''}
-      <button id="fill-ratings" ${missing.length?'':'disabled'}>补齐豆瓣评分（${missing.length} 本）</button>
-    </div>
-    <small>重新勾选已导入的书可同步资料、评价、划线和章节想法。在「我的藏书」编辑单本书，可关闭分享或删除馆内副本。「更新全部进度」保留原分享设置。</small>
-    <small>补齐评分按 ISBN 或豆瓣链接核对已导入的书，只补充豆瓣评分、链接和核对日期。未补齐的原因可在下方「豆瓣查询记录」查看。</small>
-    <div class="error" role="alert" hidden></div>
-  </section>
-  <section class="plain weread-notes">
-    <h2>微信笔记本</h2>
-    <p>按书查看微信读书原始划线、想法和点评，或勾选多本导出为 Markdown 或 JSON。书签仅提供数量。导出只下载到本机，不会修改馆内副本或公开书架。</p>
-    <button id="notebooks" ${disabled}>读取笔记本</button>
+    <small>单本书的进度、时长和最近阅读时间默认随书公开。可在<a href="#books">我的藏书</a>中逐本调整。</small>
     <div class="error" role="alert" hidden></div>
   </section>
   ${ratingHistory()}`);
   statsView($('.weread-stats',root));
   const shelf=$('.weread-shelf',root);
   function shelfTask(selector,task) {
+    if (!$(selector,shelf)) return;
     bindTask(shelf,selector,async button=>{
       const others=all('button:enabled',shelf);
       for (const b of others) b.disabled=true;
@@ -294,19 +357,19 @@ export function weread(root,mode='monthly') {
       finally { for (const b of others) b.disabled=false; }
     });
   }
-  shelfTask('#shelf',async button=>{
-    const data=await api('/api/weread/shelf',{});
-    if (button.isConnected) chooseShelf(data);
-  });
-  if (missing.length) shelfTask('#fill-ratings',button=>fillRatings(missing,button));
-  if (imported.length) shelfTask('#sync-books',async button=>{
-    await importShelf(imported.map(b=>b.externalId),true,(n,total)=>{button.textContent=`更新进度 ${n} / ${total}`;});
-  });
-  bindTask($('.weread-notes',root),'#notebooks',async button=>{
+  const progress=button=>(n,total)=>{button.textContent=`已处理 ${n} / ${total} 本`;};
+  const ids=imported.map(b=>b.externalId);
+  shelfTask('#shelf',openShelf);
+  shelfTask('#sync-reading',button=>syncReading(ids,progress(button)));
+  shelfTask('#retry-reading',button=>retryReading(failed.map(b=>b.externalId),progress(button)));
+  shelfTask('#sync-books',button=>importShelf(ids,true,progress(button)));
+  shelfTask('#fill-ratings',button=>fillRatings(missing.map(b=>b.externalId),button));
+  shelfTask('#notebooks',async button=>{
     const data=await api('/api/weread/notebooks',{});
     if (button.isConnected) chooseNotebooks(data);
   });
 }
+
 function download(name,content,type) {
   const a=document.createElement('a');
   a.href=URL.createObjectURL(new Blob([content],{type}));
@@ -315,18 +378,26 @@ function download(name,content,type) {
 }
 export function backup(root) {
   root.insertAdjacentHTML('beforeend',`<section class="plain">
-    <h2>备份个人数据</h2>
-    <p>JSON 备份包含藏书、馆内笔记，以及微信书目、来源标识、评价、分享设置和删除标记。Markdown 只导出馆内笔记。两者均不含微信读书划线、章节想法和个人阅读统计。请到<a href="#weread">微信读书</a>单独导出微信笔记。</p>
-    <div class="actions"><button id="export">下载 JSON 备份</button><button id="markdown">导出 Markdown 笔记</button></div>
+    <h2>备份藏书和馆内笔记</h2>
+    <p>基础备份包含藏书、馆内笔记、微信书目标识、评价、分享设置与删除记录。两种 JSON 备份都能恢复，均不含登录信息、服务密钥和账号汇总统计。</p>
+    <div class="actions"><button id="export">下载基础备份（JSON）</button><button id="markdown">导出馆内笔记（Markdown）</button></div>
+    <h3>完整离线备份</h3>
+    <p>额外保存馆内已有的微信划线、章节想法和单书阅读统计，包含未公开的内容。文件未加密，请妥善保管。要获取微信原始笔记，请前往<a href="#weread">微信读书</a>。</p>
+    <button id="export-full">下载完整备份（JSON）</button>
     <div class="error" role="alert" hidden></div>
     </section>
-    <section class="plain"><h2>从备份恢复</h2>
-    <p>选择 JSON 文件预览，确认后合并到当前书库。单次可恢复最多 5000 本书和 5000 条笔记，文件不超过 20 MiB。恢复不会直接更新公开网站。</p>
+    <section class="plain"><h2>从备份补回缺失记录</h2>
+    <p>先预览，确认后再合并。已有书目及其微信副本保持原样，重复笔记会跳过。恢复不会自动发布。</p>
+    <small>支持基础或完整 JSON 备份，最多 5000 本书、5000 条馆内笔记，文件不超过 20 MiB。</small>
     <label class="button">选择备份文件<input type="file" accept=".json" aria-label="选择备份文件"></label>
     </section>`);
-  bindTask(root,'#export',async()=>{
-    const data=await api('/api/export');
-    download('library-'+new Date().toISOString().slice(0,10)+'.json',JSON.stringify(data,null,2),'application/json');
+  for (const full of [false,true]) bindTask(root,full?'#export-full':'#export',async()=>{
+    const data=await api(full?'/api/export?full=1':'/api/export');
+    if (full && data.format!==2) throw Error('当前服务尚不支持完整备份。');
+    const text=JSON.stringify(data);
+    download('library-'+(full?'full-':'')+new Date().toISOString().slice(0,10)+'.json',text,'application/json');
+    if (new Blob([text]).size>20*1024*1024 || data.books.length>5000 || data.notes.length>5000)
+      notify('已下载。此备份超过单次恢复限制，请妥善保存原文件。');
   });
   bindTask(root,'#markdown',async()=>{
     const data=await api('/api/export');
@@ -347,24 +418,26 @@ export function backup(root) {
     try {
       if (file.size>20*1024*1024) throw Error('文件过大，请检查备份。');
       const data=JSON.parse(await file.text());
-      if (!Array.isArray(data?.books)||!Array.isArray(data.notes)) throw Error('备份需含 books 和 notes 两组数据。');
+      if (!Array.isArray(data?.books)||!Array.isArray(data.notes)) throw Error('请选择图书馆的 JSON 备份。微信原始笔记导出文件不能直接恢复。');
       const {books,notes}=data;
       if (books.length>5000 || notes.length>5000) throw Error('单次恢复最多 5000 本书及 5000 条笔记。');
-      const ids=new Set(state.books.map(b=>b.id));
-      const shelf=new Set(), isbns=new Set();
-      for (const b of state.books) {
-        if (b.source==='weread-shelf') shelf.add(b.externalId);
-        else if (b.isbn) isbns.add(b.isbn);
-      }
-      const repeats=books.filter(b=>ids.has(b.id)||
-        (b.source==='weread-shelf'?shelf.has(b.externalId):isbns.has(b.isbn))).length;
-      formDialog('恢复预览',`<p>${esc(file.name)}</p>
-        <p>包含 ${books.length} 本书、${notes.length} 条笔记。按标识或 ISBN 初步匹配到 ${repeats} 本重复图书。</p>
-        <p class="muted">确认后由服务端校验并合并，请先备份当前数据。</p>`,
+      const payload={format:data.format,books,notes,checksum:data.checksum};
+      const plan=await api('/api/restore/preview',payload);
+      const conflictList=plan.conflicts.map(c=>`<li>${esc(c.title)} → ${esc(c.existing)}</li>`).join('');
+      const d=formDialog('恢复预览',`<p>${esc(file.name)} · ${data.format===2?'完整备份':'基础备份'} · ${data.checksum?'校验通过':'旧文件未附校验值'}</p>
+        <p>新增 ${plan.books} 本书、${plan.notes} 条馆内笔记。跳过 ${plan.duplicates} 条重复记录和 ${plan.conflicts.length} 条冲突记录。</p>
+        ${data.format===2?`<p>随新增图书恢复 ${plan.copies} 条微信笔记、${plan.stats} 份单书统计。</p>`:''}
+        ${conflictList?`<details open><summary>冲突记录 · 保留馆内版本</summary><ul>${conflictList}</ul></details>`:''}
+        <p class="muted">不会覆盖已有数据或更新公开书架。请在确认前备份当前数据。</p>`,
         '确认恢复',async()=>{
-          const result=await api('/api/restore',{books,notes,checksum:data.checksum});
-          await saved('已合并备份'+(result.added!=null?'，新增 '+result.added+' 条':''));
+          const result=await api('/api/restore',payload);
+          await saved(`已合并备份，新增 ${result.added} 条，跳过 ${result.skipped} 条。`);
         });
+      if (!plan.books&&!plan.notes) {
+        const button=$('[type=submit]',d);
+        button.disabled=true;
+        button.textContent='没有缺失记录';
+      }
     } catch(err) { notify(err instanceof SyntaxError?'不是有效的 JSON 文件。':err.message); }
   };
 }
@@ -374,14 +447,22 @@ function remoteLink(value) {
   return url?`<a href="${esc(url)}" target="_blank" rel="noreferrer">打开原文 ↗</a>`:'';
 }
 
+export function syncReading(ids,progress) {
+  return importShelf(ids,true,progress,false,{mode:'syncReading'});
+}
+export function retryReading(ids,progress) {
+  return importShelf(ids,true,progress,false,{mode:'retryFailed'});
+}
+
 // Send only the explicitly selected IDs. Completed batches must not be repeated on retry.
 export async function importShelf(selection, updateOnly, progress=()=>{}, enrich=!updateOnly,
-  {publishNew=true,publishExisting=false,includeReviews=enrich,shareHighlights=true,shareThoughts=true,shareStats=true}={}) {
+  {mode,publishNew=true,publishExisting=false,includeReviews=enrich,shareHighlights=true,shareThoughts=true,shareStats=true}={}) {
   const ids=[...new Set(selection)];
   if (!ids.length) throw Error('请先勾选图书。');
   let added=0, updated=0, enriched=0, rated=0, skipped=0, done=0, limited=false;
   let reviewed=0, publishCount=0;
-  const batchSize=includeReviews||enrich?3:10;
+  const sync=mode==='syncReading'||mode==='retryFailed';
+  const batchSize=mode==='retryFailed'?1:sync||includeReviews||enrich?3:10;
   const notices=new Set();
   function summary() {
     const counts=[updateOnly?'':`新增 ${added} 本`,`更新 ${updated} 本`,
@@ -393,7 +474,7 @@ export async function importShelf(selection, updateOnly, progress=()=>{}, enrich
   try {
     while (done<ids.length) {
       const batch=ids.slice(done,done+batchSize);
-      const result=await api('/api/weread/import',{ids:batch,updateOnly,enrich:enrich&&!limited,
+      const result=await api('/api/weread/import',sync?{ids:batch,updateOnly:true,[mode]:true}:{ids:batch,updateOnly,enrich:enrich&&!limited,
         ...(enrich?{publishNew,publishExisting,includeReviews,shareHighlights,shareThoughts,shareStats}:{})});
       added+=result.added;
       updated+=result.updated;
@@ -419,29 +500,29 @@ export async function importShelf(selection, updateOnly, progress=()=>{}, enrich
   await saved(summary());
 }
 
+export function sharingPreview(book,existing,options) {
+  const share=existing?.wereadSharing;
+  const publish=!!existing?.public||(!book.secret&&!!(existing?options.publishExisting:options.publishNew));
+  const changed=publish&&!existing?.public;
+  const scope=publish?(changed?'列入下次发布':'保留公开设置'):'下次发布不包含';
+  const closed=[];
+  if (book.medium!=='audio') {
+    if (!options.shareHighlights||share?.highlights===false) closed.push('划线');
+    if (!options.shareThoughts||share?.thoughts===false) closed.push('章节想法');
+  }
+  if (!options.shareStats||share?.stats===false||share?.statsDeleted) closed.push('单本统计');
+  return {scope,publish,changed,closed,conflict:!!(book.secret&&publish)};
+}
+
 function chooseShelf({books,ebookCount,albumCount,hasArticles}) {
   const selectable=b=>b.title&&typeof b.externalId==='string'&&/^(?:album:)?[a-zA-Z0-9_-]{1,160}$/.test(b.externalId);
   const selected=new Set();
   const localBooks=()=>new Map(state.books.filter(b=>b.source==='weread-shelf'&&b.externalId).map(b=>[b.externalId,b]));
   let imported=localBooks(), visible=[];
-  const canPublishExisting=books.some(b=>!b.secret && imported.get(b.externalId)?.public===false);
-  const d=formDialog('微信读书书架',`
-    <p>电子书 ${Number(ebookCount)} 本 · 有声书 ${Number(albumCount)} 本${hasArticles?' · 文章收藏不参与导入':''}</p>
-    <div class="shelf-options">
-      <label class="check"><input type="checkbox" name="publishNew" checked>新书列入下次公开发布</label>
-      <small>到「发布」确认后才会对所有人可见。私密阅读的新书仅自己可见。</small>
-      ${canPublishExisting?`<label class="check"><input type="checkbox" name="publishExisting">将选中的已有藏书也列入下次发布</label>
-        <small>默认保留原公开范围。勾选后会公开所选书的藏本位置和馆内关联笔记，跳过私密阅读的书。</small>`:''}
-      <label class="check"><input type="checkbox" name="includeReviews" checked>导入微信读书评价</label>
-      <small>电子书的全站评分和我的整书评价随书公开，保留原创短评和手动修改或清空的栏目。</small>
-      <div class="share-options">
-        <label class="check"><input type="checkbox" name="shareHighlights" checked>公开划线</label>
-        <label class="check"><input type="checkbox" name="shareThoughts" checked>公开章节想法</label>
-        <label class="check"><input type="checkbox" name="shareStats" checked>公开单本阅读统计</label>
-      </div>
-      <small>统计含进度、时长及上次阅读或收听时间。划线和想法仅限电子书。取消勾选会关闭所选书的对应分享，馆内仍同步。已关闭或删除的内容不会自动重新公开。</small>
-    </div>
-    <p class="muted">同步进度和阅读状态，补充缺少的资料。查询豆瓣时只发送 ISBN 或条目标识。非私密电子书缺少 ISBN 时会尝试用书名查询。</p>
+  const remote=new Map(books.map(b=>[b.externalId,b]));
+  const d=formDialog('从微信书架选书',`
+    <div data-choose>
+    <small>电子书 ${Number(ebookCount)} 本 · 有声书 ${Number(albumCount)} 本${hasArticles?' · 不含文章收藏':''}</small>
     <div class="toolbar shelf-tools">
       <input type="search" aria-label="搜索微信书架" placeholder="搜索书名、作者或分类">
       <select aria-label="载体" data-medium><option value="">全部载体</option><option value="ebook">电子书</option><option value="audio">有声书</option></select>
@@ -452,7 +533,29 @@ function chooseShelf({books,ebookCount,albumCount,hasArticles}) {
       <button type="button" class="link" data-clear>清空选择</button>
     </div>
     <small data-matches></small>
-    <div data-remote></div>`,'导入或更新',async values=>{
+    <div data-remote></div></div>
+    <div data-review hidden>
+      <strong data-scope aria-live="polite"></strong>
+      <small>保存到书库后，还需到「发布」确认。公开书目会包含藏本位置和关联的馆内笔记。</small>
+      <div class="shelf-options">
+        <label class="check" data-new><input type="checkbox" name="publishNew" checked>新书列入下次发布，私密阅读除外</label>
+        <label class="check" data-existing><input type="checkbox" name="publishExisting">将所选非私密旧书也列入下次发布</label>
+        <small data-keep>已有书保留原公开范围。</small>
+        <div data-reviews>
+          <label class="check"><input type="checkbox" name="includeReviews" checked>同步微信读书评分和我的整书评价</label>
+          <small>已有评价随书公开。保留手动改过或清空的内容。</small>
+        </div>
+        <div class="share-options">
+          <label class="check"><input type="checkbox" name="shareHighlights" checked>公开划线</label>
+          <label class="check"><input type="checkbox" name="shareThoughts" checked>公开章节想法</label>
+          <label class="check"><input type="checkbox" name="shareStats" checked>公开单本统计</label>
+        </div>
+        <small>统计含进度、时长和最近阅读或收听时间。取消勾选会关闭所选书的相应分享，馆内仍同步。已关闭或删除的内容不会自动重新公开。</small>
+      </div>
+      <p class="muted">同时同步进度和阅读状态，补充缺少的书目资料。按 ISBN 或条目标识查询豆瓣，非私密电子书缺少 ISBN 时会尝试按书名查询。</p>
+      <div data-scopes></div>
+    </div>`,'确认导入',async values=>{
+      if (review.hidden) return false;
       const ids=[...selected];
       try {
         await importShelf(ids,ids.every(id=>imported.has(id)),(done,total,batch)=>{
@@ -462,13 +565,68 @@ function chooseShelf({books,ebookCount,albumCount,hasArticles}) {
           shareHighlights:!!values.shareHighlights,shareThoughts:!!values.shareThoughts,shareStats:!!values.shareStats});
       } catch(e) {
         imported=localBooks();
+        choose();
         filter();
         throw e;
       }
-    },{side:'<small data-selected aria-live="polite"></small>',wide:true});
+    },{side:'<small data-selected aria-live="polite"></small><button type="button" data-back hidden>返回选书</button>',wide:true});
+  d.classList.add('shelf-dialog');
+  const chooser=$('[data-choose]',d), review=$('[data-review]',d), title=$('h2',d);
+  const back=$('[data-back]',d), cancel=$('.bar [data-close]',d);
+
   const search=$('[type=search]',d), medium=$('[data-medium]',d), status=$('[data-imported]',d);
   const target=$('[data-remote]',d), submit=$('[type=submit]',d), checkAll=$('[data-all]',d);
   const clear=$('[data-clear]',d);
+  const existing=$('[name=publishExisting]',d);
+  submit.insertAdjacentHTML('afterend','<button type="button" class="primary" data-next>核对分享范围</button>');
+  const next=$('[data-next]',d);
+  title.tabIndex=-1;
+  function stage(check) {
+    chooser.hidden=next.hidden=cancel.hidden=check;
+    review.hidden=back.hidden=submit.hidden=!check;
+    submit.disabled=!check;
+    title.textContent=check?'核对分享范围':'从微信书架选书';
+    d.setAttribute('aria-label',title.textContent);
+    d.scrollTop=0;
+    title.focus({preventScroll:true});
+    report(d,'');
+  }
+  function choose() {
+    existing.checked=false;
+    stage(false);
+    counts();
+  }
+  function scopes() {
+    const options=Object.fromEntries(all('[name]',review).map(el=>[el.name,el.checked]));
+    let publish=0,changed=0;
+    $('[data-scopes]',d).innerHTML=[...selected].map(id=>{
+      const row=remote.get(id), local=imported.get(id);
+      const info=sharingPreview(row,local,options);
+      if (info.publish) publish++;
+      if (info.changed) changed++;
+      return `<div><strong>${esc(row.title)}</strong>
+        <small>${join([local?'更新':'导入',media[row.medium],row.secret?'私密阅读':'',info.scope,
+          info.closed.length?'已关闭分享的项目有'+info.closed.join('、'):''])}</small>
+        ${info.conflict?'<small class="warning">微信已设为私密，本书仍在公开范围内。请到「发布」核对是否撤下。</small>':''}
+      </div>`;
+    }).join('');
+    $('[data-scope]',d).textContent=`下次发布 ${publish} 本（新增 ${changed} 本） · 下次不包含 ${selected.size-publish} 本`;
+    $('[data-keep]',d).hidden=existing.checked||[...selected].every(id=>!imported.has(id));
+  }
+  next.onclick=()=>{
+    const ids=[...selected], updated=ids.filter(id=>imported.has(id)).length;
+    const added=ids.length-updated;
+    const audioOnly=ids.every(id=>remote.get(id).medium==='audio');
+    $('[data-new]',d).hidden=!added;
+    $('[data-existing]',d).hidden=!ids.some(id=>imported.has(id)&&!imported.get(id).public&&!remote.get(id).secret);
+    $('[data-reviews]',d).hidden=audioOnly;
+    for (const key of ['shareHighlights','shareThoughts']) $(`[name=${key}]`,d).closest('label').hidden=audioOnly;
+    submit.textContent=[added?`导入 ${added} 本`:'',updated?`更新 ${updated} 本`:''].filter(Boolean).join('，');
+    scopes();
+    stage(true);
+  };
+  review.onchange=scopes;
+  back.onclick=choose;
   function counts() {
     const bulk=visible.filter(b=>selectable(b)&&!b.secret);
     const checked=bulk.filter(b=>selected.has(b.externalId)).length;
@@ -477,7 +635,7 @@ function chooseShelf({books,ebookCount,albumCount,hasArticles}) {
     checkAll.indeterminate=checked>0&&checked<bulk.length;
     const hidden=selected.size-new Set(visible.filter(b=>selected.has(b.externalId)).map(b=>b.externalId)).size;
     $('[data-selected]',d).textContent=`已选 ${selected.size} 本${hidden?`（含筛选外 ${hidden} 本）`:''}`;
-    submit.disabled=clear.disabled=!selected.size;
+    next.disabled=clear.disabled=!selected.size;
   }
   function filter() {
     visible=books.filter(b=>{
@@ -496,7 +654,8 @@ function chooseShelf({books,ebookCount,albumCount,hasArticles}) {
         <label><input type="checkbox" data-book="${i}" ${selected.has(b.externalId)?'checked':''} ${selectable(b)?'':'disabled'}>
           <span><strong>${esc(b.title||'未提供书名')}</strong>
           ${b.secret?'<span class="warning">私密阅读</span>':''}
-          ${local?`<span class="imported">已导入 · ${local.public?'列入下次发布':'仅自己可见'}</span>`:''}
+          ${local?`<span class="imported">已导入 · ${local.public?'列入下次发布':'下次发布不包含'}</span>`:''}
+          ${b.secret&&local?.public?'<small class="warning">微信已设为私密，本书仍在公开范围内。</small>':''}
           <small>${label}</small>${readingInfo(local||b)}
           ${!selectable(b)?'<small>缺少有效书名或标识，无法导入。</small>':''}</span>
         </label>${remoteLink(b.sourceUrl)}
@@ -522,6 +681,7 @@ function chooseShelf({books,ebookCount,albumCount,hasArticles}) {
   clear.onclick=()=>{ selected.clear(); filter(); };
   search.onkeydown=e=>{ if (e.key==='Enter'&&!e.isComposing) e.preventDefault(); };
   search.oninput=medium.onchange=status.onchange=filter;
+  submit.hidden=submit.disabled=true;
   filter();
 }
 
@@ -602,7 +762,8 @@ export async function collectNotebooks(books,{signal,cache,load,progress=()=>{}}
     const id=book.externalId;
     try {
       if (!cache.has(id)) {
-        const {notes}=await load(id,signal);
+        const {notes,hasMore}=await load(id,signal);
+        if (hasMore!=null&&![false,0,'0'].includes(hasMore)) throw Error('微信笔记未取全。');
         signal.throwIfAborted();
         cache.set(id,notebookData(book,notes));
       }
@@ -616,7 +777,21 @@ export async function collectNotebooks(books,{signal,cache,load,progress=()=>{}}
   return result;
 }
 
+export function exportCounts(books,cache) {
+  let pending=0,notes=0,bookmarks=0;
+  for (const book of books) {
+    const data=cache.get(book.externalId);
+    if (!data) pending++;
+    else {
+      notes+=data.notes.length;
+      bookmarks+=data.bookmarkCount;
+    }
+  }
+  return {pending,notes,bookmarks};
+}
+
 function notebookWindow(title,subtitle,books,preview=null) {
+
   const d=document.createElement('dialog');
   const controller=new AbortController();
   const {signal}=controller;
@@ -648,15 +823,23 @@ function notebookWindow(title,subtitle,books,preview=null) {
   function counts() {
     if (preview) {
       action.disabled=!preview.notes.length&&!preview.bookmarkCount;
-      status.textContent='导出本书全部笔记';
+      status.textContent=`导出全书 ${preview.notes.length} 条笔记 · 书签 ${preview.bookmarkCount} 个（仅计数）`;
       return;
     }
     const checked=visible.filter(i=>selected.has(i)).length;
     toggle.disabled=!visible.length;
     toggle.checked=visible.length>0&&checked===visible.length;
     toggle.indeterminate=checked>0&&checked<visible.length;
-    action.disabled=clear.disabled=!selected.size;
-    status.textContent=`已选 ${selected.size} 本${selected.size>checked?`（筛选外 ${selected.size-checked} 本）`:''}`;
+    const {pending,notes,bookmarks}=exportCounts([...selected].map(i=>books[i]),cache);
+    action.disabled=!selected.size||(!pending&&!notes&&!bookmarks);
+    clear.disabled=!selected.size;
+    action.textContent=!selected.size||pending?'核对导出内容':'导出所选';
+    const scope=`已选 ${selected.size} 本${selected.size>checked?`（筛选外 ${selected.size-checked} 本）`:''}`;
+    status.textContent=[scope,pending?`待核对 ${pending} 本`:'',selected.size>pending?`已读取 ${notes} 条笔记 · 书签 ${bookmarks} 个（仅计数）`:''].filter(Boolean).join(' · ');
+    for (const row of all('[data-read-state]',list)) {
+      const loaded=cache.get(books[row.dataset.readState].externalId);
+      row.textContent=loaded?`已核对 ${loaded.notes.length} 条笔记`:'待核对';
+    }
   }
   function filter() {
     visible=[];
@@ -674,7 +857,7 @@ function notebookWindow(title,subtitle,books,preview=null) {
           <label><input type="checkbox" data-notebook="${i}" ${selected.has(i)?'checked':''} ${disabled}>
             <span><strong>${esc(b.title||'未提供书名')}</strong>
             <small>${join([b.author,'划线 '+b.highlightCount,'想法 '+b.reviewCount,'书签 '+b.bookmarkCount])}</small>
-            ${disabled?'<small>缺少有效书目标识，无法读取。</small>':''}</span>
+            ${disabled?'<small>缺少有效书目标识，无法读取。</small>':`<small data-read-state="${i}"></small>`}</span>
           </label>${remoteLink(readingLink(b.sourceUrl))}
           <button type="button" data-read="${i}" ${disabled}>查看笔记</button>
         </div>`;
@@ -719,9 +902,13 @@ function notebookWindow(title,subtitle,books,preview=null) {
   action.onclick=()=>task(async()=>{
     const format=$('select',d).value;
     const chosen=books.filter((_,i)=>selected.has(i));
-    status.textContent=`正在读取 0 / ${chosen.length} 本`;
-    const data=preview?[preview]:await read(chosen);
+    if (!preview&&chosen.some(b=>!cache.has(b.externalId))) {
+      status.textContent=`正在读取 0 / ${chosen.length} 本`;
+      await read(chosen);
+      return;
+    }
     if (!d.open) return;
+    const data=preview?[preview]:chosen.map(b=>cache.get(b.externalId));
     const text=formatWeReadNotes(data,format);
     const json=format==='json';
     download(`weread-notes-${new Date().toISOString().slice(0,10)}.${json?'json':'md'}`,text,
@@ -737,5 +924,5 @@ function notebookWindow(title,subtitle,books,preview=null) {
 }
 
 function chooseNotebooks({books}) {
-  notebookWindow('我的笔记本',`共 ${books.length} 本。按书导出全部划线和想法，书签只统计数量。关闭窗口可停止读取。`,books);
+  notebookWindow('查看与导出微信笔记',`共 ${books.length} 本。先核对所选书的划线、想法和点评，取全后再下载。书签仅计数。关闭窗口可停止读取。`,books);
 }

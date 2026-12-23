@@ -7,53 +7,69 @@ layout: default
     <a class="interior-back" href="{{ '/library/' | relative_url }}">← 返回个人图书馆</a>
     <div class="book-profile">
         {% include book-jacket.html %}
-        <div>
-            <p class="interior-kicker">{{ entry.category | escape }}　·　{{ entry.status | escape }}</p>
+        <header>
+            <p class="interior-kicker">{{ entry.category | escape }}{% if entry.medium %} · {{ entry.medium }}{% endif %}</p>
             <h1>{{ book.title | escape }}</h1>
             {% if book.author != '' %}<p class="book-byline">{{ book.author | escape }}</p>{% endif %}
+            <p class="book-reading">{{ entry.status }}{% if entry.progress %} {{ entry.progress | escape }}{% endif %}{% if entry.noteCount > 0 %} · <a href="#reading-notes">{{ entry.noteCount }} 条{{ entry.noteLabel }} ↓</a>{% endif %}</p>
+        </header>
+        <div class="book-body">
+            {% if entry.stats != '' %}<p class="book-stats">微信读书 · {{ entry.stats | escape }}</p>{% endif %}
+            {% if entry.article != '' %}
+            <nav class="book-links" aria-label="相关文章">
+                <a href="{{ entry.article | relative_url | escape }}">{{ entry.articleTitle | escape }} →</a>
+            </nav>
+            {% endif %}
+            {% if entry.review != '' %}<h2>我的读后感</h2><p class="book-text">{{ entry.review | escape }}</p>{% endif %}
+            {% if entry.noteCount > 0 %}
+            <section aria-labelledby="reading-notes">
+                <h2 id="reading-notes">阅读笔记 · {{ entry.noteCount }} 条</h2>
+                {% for chapter in entry.chapters %}
+                <details class="book-chapter"{% if entry.chapters.size == 1 %} open{% endif %}>
+                    <summary>{{ chapter.title | escape }} <span>· {{ chapter.summary }}</span></summary>
+                    {% for note in chapter.notes %}
+                    <article class="book-note" id="note-{{ note.number }}" tabindex="-1">
+                        <p class="book-note-meta">
+                            <a href="#note-{{ note.number }}">{{ site.data.shelf.note_kinds[note.kind] }} {{ note.number }}</a>
+                            {% if note.title == '微信读书划线' or note.title == '微信读书想法' %} · 微信读书{% endif %}
+                        </p>
+                        {% if note.title != '' and note.title != '微信读书划线' and note.title != '微信读书想法' %}<h3>{{ note.title | escape }}</h3>{% endif %}
+                        {% if note.quote != '' %}<blockquote class="book-text">{{ note.quote | escape }}</blockquote>{% endif %}
+                        {% if note.content != '' %}<p class="book-text">{{ note.content | escape }}</p>{% endif %}
+                        {% if note.tags.size > 0 %}
+                        <ul class="book-note-tags" aria-label="笔记标签">
+                            {% for tag in note.tags %}<li>#{{ tag | escape }}</li>{% endfor %}
+                        </ul>
+                        {% endif %}
+                    </article>
+                    {% endfor %}
+                </details>
+                {% endfor %}
+            </section>
+            {% endif %}
+            {% if book.description != '' %}
+            <h2>图书简介</h2>
+            {% if book.description.size > 180 %}
+            <details class="book-description">
+                <summary><span>{{ book.description | truncate: 100, '…' | escape }} </span>完整简介</summary>
+                <p class="book-text">{{ book.description | escape }}</p>
+            </details>
+            {% else %}<p class="book-text">{{ book.description | escape }}</p>{% endif %}
+            {% endif %}
             <dl>
                 {% if book.publisher != '' %}<dt>出版社</dt><dd>{{ book.publisher | escape }}</dd>{% endif %}
                 {% if book.publishedDate != '' %}<dt>出版日期</dt><dd>{{ book.publishedDate | escape }}</dd>{% endif %}
                 {% if book.isbn != '' %}<dt>ISBN</dt><dd>{{ book.isbn | escape }}</dd>{% endif %}
-                {% if entry.medium %}<dt>载体</dt><dd>{{ entry.medium | escape }}</dd>{% endif %}
                 {% assign location = book.location | strip %}
                 {% if location != '' %}<dt>藏本位置</dt><dd>{{ location | escape }}</dd>{% endif %}
                 <dt>豆瓣评分</dt>
                 <dd>
-                    {% if book.doubanRating != nil %}<strong>{{ entry.rating | escape }}</strong><span>　{{ book.ratingUpdatedAt | slice: 0, 10 | escape }} 核对网页快照</span>{% else %}暂无评分{% endif %}
+                    {% if book.doubanRating != nil %}<strong>{{ entry.rating }} / 10</strong> <span>{{ book.ratingUpdatedAt | slice: 0, 4 | escape }} 年 {{ book.ratingUpdatedAt | slice: 5, 2 | plus: 0 }} 月 {{ book.ratingUpdatedAt | slice: 8, 2 | plus: 0 }} 日核对</span>{% else %}暂无豆瓣评分{% endif %}
                     {% if book.doubanUrl != '' %}<a href="{{ book.doubanUrl | escape }}" rel="noopener noreferrer" target="_blank">豆瓣条目 ↗</a>{% endif %}
                 </dd>
             </dl>
-            {% if book.description != '' %}<h2>图书简介</h2><p class="book-text">{{ book.description | escape }}</p>{% endif %}
-            {% if book.review != '' %}
-            <h2>{% if book.review contains '微信读书评分' or book.review contains '我的微信读书评价' %}评价与读后感{% else %}读后感{% endif %}</h2>
-            <p class="book-text">{{ book.review | escape }}</p>
-            {% endif %}
-            {% if book.notes.size > 0 %}
-            <section aria-labelledby="reading-notes">
-                <h2 id="reading-notes">阅读记录</h2>
-                {% for note in book.notes %}
-                <article class="book-note">
-                    {% if note.kind == 'note' and note.title == '微信读书阅读统计' %}
-                    <p class="book-note-meta">微信读书　·　阅读统计{% if note.chapter != '' %}　·　{{ note.chapter | escape }}{% endif %}</p>
-                    {% elsif note.title == '微信读书划线' or note.title == '微信读书想法' %}
-                    <p class="book-note-meta">{{ note.title | escape }}{% if note.chapter != '' %}　·　{{ note.chapter | escape }}{% endif %}</p>
-                    {% else %}
-                    <p class="book-note-meta">{{ site.data.shelf.note_kinds[note.kind] | escape }}{% if note.chapter != '' %}　·　{{ note.chapter | escape }}{% endif %}</p>
-                    {% if note.title != '' %}<h3>{{ note.title | escape }}</h3>{% endif %}
-                    {% endif %}
-                    {% if note.quote != '' %}<blockquote class="book-text">{{ note.quote | escape }}</blockquote>{% endif %}
-                    {% if note.content != '' %}<p class="book-text">{{ note.content | escape }}</p>{% endif %}
-                    {% if note.tags.size > 0 %}
-                    <ul class="book-note-tags" aria-label="笔记标签">
-                        {% for tag in note.tags %}<li>#{{ tag | escape }}</li>{% endfor %}
-                    </ul>
-                    {% endif %}
-                </article>
-                {% endfor %}
-            </section>
-            {% endif %}
-            {% if entry.article != '' %}<h2>相关文章</h2><a href="{{ entry.article | relative_url | escape }}">{{ entry.articleTitle | escape }} →</a>{% endif %}
+            {% if entry.platform != '' %}<h2>微信读书点评</h2><p class="book-text">{{ entry.platform | escape }}</p>{% endif %}
+            {% if entry.noteCount > 0 %}<a class="interior-back" href="{{ '/library/' | relative_url }}">← 返回书架</a>{% endif %}
         </div>
     </div>
 </article>

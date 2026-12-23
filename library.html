@@ -2,7 +2,7 @@
 layout: default
 title: 个人图书馆
 permalink: /library/
-description: 风雪乐雨的公开书架，浏览藏书、阅读状态、豆瓣评分和相关文章。
+description: 风雪乐雨的公开书架，浏览藏书、阅读进度、读后感、笔记和相关文章。
 ---
 {% assign books = site.data.library.books %}
 <div class="apple-library bookshelf" id="bookshelf" data-version="{{ site.data.library.version | escape }}" data-catalog="{{ '/library/catalog.json' | relative_url }}">
@@ -22,25 +22,57 @@ description: 风雪乐雨的公开书架，浏览藏书、阅读状态、豆瓣�
                 <div class="archive-primary-topics" role="group" aria-label="阅读状态" data-controls hidden>
                     <button class="topic-tag is-active" aria-pressed="true" data-status="">全部 <span>{{ books.size }}</span></button>
                     {% for status in site.data.shelf.statuses %}
-                        {% assign count = books | where: 'status', status[0] | size %}
+                        {% assign key = status[0] %}
+                        {% assign count = site.data.shelf.counts[key] | default: 0 %}
                         {% if count > 0 %}
                         <button class="topic-tag" aria-pressed="false" data-status="{{ status[0] }}">{{ status[1] }} <span>{{ count }}</span></button>
                         {% endif %}
                     {% endfor %}
                 </div>
-                <label class="shelf-filter" data-controls hidden>
-                    <span class="interior-sr-only">分类</span>
-                    <select id="shelf-category">
-                        <option value="">按分类查找</option>
-                        {% for category in site.data.shelf.categories %}
-                        <option value="{{ category | escape }}">{{ category | escape }}</option>
-                        {% endfor %}
-                    </select>
-                </label>
+                <div class="shelf-facets" data-controls hidden>
+                    <label class="shelf-filter">
+                        <span class="interior-sr-only">分类</span>
+                        <select id="shelf-category">
+                            <option value="">全部分类</option>
+                            {% for group in site.data.shelf.groups %}
+                            <option value="group:{{ group[0] | escape }}">{{ group[0] | escape }}</option>
+                            {% endfor %}
+                            {% for group in site.data.shelf.groups %}
+                            {% if group[1].size > 1 or group[1].first != group[0] %}
+                            <optgroup label="{{ group[0] | escape }} · 细分">
+                                {% for category in group[1] %}
+                                <option value="category:{{ category | escape }}">{{ category | escape }}{% if category == group[0] %}（仅此分类）{% endif %}</option>
+                                {% endfor %}
+                            </optgroup>
+                            {% endif %}
+                            {% endfor %}
+                        </select>
+                    </label>
+                    {% if site.data.shelf.media.size > 0 %}
+                    <label class="shelf-filter">
+                        <span class="interior-sr-only">载体</span>
+                        <select id="shelf-medium">
+                            <option value="">全部载体</option>
+                            {% for medium in site.data.shelf.media %}
+                            <option value="{{ medium[0] }}">{{ medium[1] }}</option>
+                            {% endfor %}
+                        </select>
+                    </label>
+                    {% endif %}
+                    <label class="shelf-filter">
+                        <span class="interior-sr-only">相关内容</span>
+                        <select id="shelf-content">
+                            <option value="">全部内容</option>
+                            <option value="notes">有笔记</option>
+                            <option value="article">有文章</option>
+                        </select>
+                    </label>
+                </div>
                 <noscript>
                     <p>全部 {{ books.size }} 本</p>
                     {% for status in site.data.shelf.statuses %}
-                    {% assign count = books | where: 'status', status[0] | size %}
+                    {% assign key = status[0] %}
+                    {% assign count = site.data.shelf.counts[key] | default: 0 %}
                     {% if count > 0 %}<p>{{ status[1] }} {{ count }} 本</p>{% endif %}
                     {% endfor %}
                 </noscript>
@@ -51,13 +83,13 @@ description: 风雪乐雨的公开书架，浏览藏书、阅读状态、豆瓣�
             <div class="shelf-tools" data-controls hidden>
                 <label class="shelf-search">
                     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.8" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.2"/><path d="m16 16 5 5"/></svg>
-                    <input id="shelf-query" type="search" autocomplete="off" aria-label="搜索书名、作者、ISBN、简介、文章、位置和笔记" placeholder="搜索书名、作者、ISBN、位置或笔记">
+                    <input id="shelf-query" type="search" autocomplete="off" aria-label="搜索书名、作者、ISBN、简介、文章、位置和笔记" placeholder="搜书名、作者、ISBN 或笔记">
                 </label>
                 <label class="shelf-sort">
                     <span class="interior-sr-only">排序</span>
                     <select id="shelf-sort">
                         <option value="recent">最近收录</option>
-                        <option value="rating">豆瓣高分</option>
+                        <option value="rating">豆瓣评分从高到低</option>
                         <option value="title">按书名</option>
                     </select>
                 </label>
@@ -70,25 +102,27 @@ description: 风雪乐雨的公开书架，浏览藏书、阅读状态、豆瓣�
                     </button>
                 </div>
             </div>
-            <p id="shelf-warning" hidden>书目索引暂时不可用，仍可浏览藏书和查看详情。</p>
-            <div class="shelf-count" hidden>
-                <span id="shelf-count" role="status"></span>
-                <button id="shelf-reset" type="button">清除筛选</button>
+            <p id="shelf-warning" role="alert" hidden>暂时无法搜索、筛选或排序。你仍可点开图书查看详情。 <button id="shelf-retry" type="button">重新加载</button></p>
+            <div class="shelf-count is-total" data-controls hidden>
+                <span id="shelf-count" role="status">共 {{ books.size }} 本</span>
+                <button id="shelf-reset" type="button" hidden>清除筛选</button>
             </div>
             <div id="shelf-results" class="shelf-results">
             {% for book in books %}
                 {% assign entry = site.data.shelf.entries[book.slug] %}
                 {% assign detail = '/library/b/' | append: book.slug | append: '/' | relative_url %}
-                <article class="shelf-book" data-slug="{{ book.slug | escape }}">
+                <article class="shelf-book" data-slug="{{ book.slug | escape }}" data-filter="{{ entry.filter }}" data-group="{{ entry.group | escape }}">
                     <a class="shelf-detail" href="{{ detail | escape }}">
                         {% if forloop.index > 4 %}{% include book-jacket.html lazy=true %}{% else %}{% include book-jacket.html %}{% endif %}
                         <div class="shelf-info">
                             <h2>{{ book.title | escape }}</h2>
                             <p>{% if book.author != '' %}{{ book.author | escape }}{% else %}{{ entry.category | escape }}{% endif %}</p>
-                            <p class="shelf-meta">{% if book.doubanRating != nil %}<span title="豆瓣评分核对日期 {{ book.ratingUpdatedAt | slice: 0, 10 | escape }}">豆瓣 {{ entry.rating | escape }}</span>{% else %}暂无评分{% endif %}<i aria-hidden="true">·</i>{{ entry.status | escape }}</p>
+                            {% if entry.edition %}<p>{{ entry.edition | escape }}</p>{% endif %}
+                            <p class="shelf-meta">{% if book.doubanRating != nil %}<span title="豆瓣评分核对日期 {{ book.ratingUpdatedAt | slice: 0, 10 | escape }}">豆瓣 {{ entry.rating | escape }}</span>{% else %}暂无豆瓣评分{% endif %}<i aria-hidden="true">·</i>{{ entry.status | escape }}{% if entry.progress %} {{ entry.progress | escape }}{% endif %}</p>
                             {% if book.publisher != '' or book.isbn != '' %}<p class="shelf-edition">{{ book.publisher | escape }} {% if book.isbn != '' %}ISBN {{ book.isbn | escape }}{% endif %}</p>{% endif %}
                         </div>
                     </a>
+                    {% if entry.noteCount > 0 %}<a class="shelf-notes" href="{{ detail | escape }}#reading-notes">{{ entry.noteCount }} 条{{ entry.noteLabel }} →</a>{% endif %}
                     {% if entry.article != '' %}<a class="shelf-article" href="{{ entry.article | relative_url | escape }}">{{ entry.articleTitle | escape }}</a>{% endif %}
                 </article>
             {% endfor %}
@@ -97,7 +131,7 @@ description: 风雪乐雨的公开书架，浏览藏书、阅读状态、豆瓣�
         </section>
     </div>
     <footer class="shelf-foot">
-        <span>未提供封面时，本站会生成示意书封。豆瓣评分以图书详情页标注的核对日期为准。</span>
+        <span>部分图书使用本站制作的示意封面。评分核对日期见图书详情。</span>
         <a href="#main-content">回到顶部 ↑</a>
     </footer>
 </div>

@@ -1,6 +1,6 @@
 /* Offline support for fxleyu.github.io. Bump this version when the app shell changes. */
 const CACHE_PREFIX = 'fxleyu-';
-const CACHE_NAME = CACHE_PREFIX + 'reading-20261223-v13';
+const CACHE_NAME = CACHE_PREFIX + 'reading-20261223-v14';
 const LEGACY_CACHES = ['precache-v1', 'runtime', 'main-precache-v1', 'main-runtime', 'main-precache-then-runtime'];
 const PRECACHE_LIST = [
   './',

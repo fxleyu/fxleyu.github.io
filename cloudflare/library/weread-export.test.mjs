@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {collectNotebooks, formatWeReadNotes, groupNotes, libraryNotes} from './public/reading.js';
+import {collectNotebooks, exportCounts, formatWeReadNotes, groupNotes, libraryNotes,
+  sharingPreview, readingStatus, readingInfo, ratingResult, parseNotes} from './public/reading.js';
 
 const note={
   kind:'highlight', chapter:'第一章', quote:'摘录第一行\n摘录第二行', content:'',
@@ -55,6 +56,8 @@ test('note groups distinguish editions, combine sources and sort books by their 
   const original=structuredClone(rows);
   const groups=groupNotes(rows,catalog);
   assert.deepEqual(groups.map(g=>g.count),[4,1,2]);
+  assert.deepEqual(groups[0].kindCounts,{note:1,highlight:2,thought:1});
+  assert.deepEqual(groups[2].kindCounts,{note:2,highlight:0,thought:0});
   assert.deepEqual(groups.map(g=>g.hasCopies),[true,false,false]);
   assert.equal(groups[0].book,ebook);
   assert.equal(groups[1].book,paper);
@@ -134,6 +137,51 @@ test('batch reads run sequentially and retry without rereading successful books'
   const result=await collectNotebooks(books,options);
   assert.deepEqual(result.map(b=>b.title),['a','b','c']);
   assert.deepEqual(calls,['a','b','b','c']);
+});
+
+test('export counts include only verified books and a partial page is never cached',async()=>{
+  const cache=new Map();
+  const books=[book,{externalId:'second',title:'第二册'}];
+  const load=async id=>({notes:[note],hasMore:id==='second'?'1':'0'});
+  await assert.rejects(collectNotebooks(books,{cache,signal:new AbortController().signal,load}),/第二册.*未取全.*暂未下载/);
+  assert.equal(cache.has('second'),false);
+  assert.deepEqual(exportCounts(books,cache),{pending:1,notes:1,bookmarks:2});
+  assert.deepEqual(exportCounts(books.slice(1),cache),{pending:1,notes:0,bookmarks:0});
+  assert.throws(()=>parseNotes(formatWeReadNotes([book],'json')),/微信笔记导出文件/);
+});
+
+test('sharing review preserves private reading and per-book opt-outs',()=>{
+  const defaults={publishNew:true,publishExisting:false,shareHighlights:true,shareThoughts:true,shareStats:true};
+  const old={public:false,wereadSharing:{thoughts:false,stats:false,statsDeleted:true}};
+  assert.equal(sharingPreview({},null,defaults).publish,true);
+  assert.equal(sharingPreview({secret:true},null,defaults).publish,false);
+  assert.equal(sharingPreview({},old,defaults).publish,false);
+  const optIn={...defaults,publishExisting:true,shareHighlights:false};
+  assert.equal(sharingPreview({secret:true},old,optIn).publish,false);
+  const result=sharingPreview({},old,optIn);
+  assert.equal(result.changed,true);
+  assert.deepEqual(result.closed,['划线','章节想法','单本统计']);
+  assert.deepEqual(sharingPreview({medium:'audio'},old,optIn).closed,['单本统计']);
+  const conflict=sharingPreview({secret:true},{public:true},defaults);
+  assert.equal(conflict.publish,true);
+  assert.equal(conflict.changed,false);
+  assert.equal(conflict.conflict,true);
+});
+
+test('sync history distinguishes unverified, empty, failed and previously successful records',()=>{
+  const item={wereadNotes:[],wereadSync:{}};
+  assert.equal(readingStatus(item,'highlights'),'未同步');
+  const status=item.wereadSync.highlights={status:'failed',reason:'网络异常',attemptedAt:note.createdAt};
+  assert.match(readingStatus(item,'highlights'),/读取失败.*网络异常.*尚无成功记录/);
+  Object.assign(status,{status:'ok',count:0,lastSuccessAt:note.createdAt});
+  assert.match(readingStatus(item,'highlights'),/已同步.*0 条.*2026-01-02 11:04/);
+  Object.assign(status,{status:'failed',count:2});
+  assert.match(readingStatus(item,'highlights'),/读取失败.*沿用上次结果.*2 条/);
+  assert.match(readingStatus({wereadNotes:[note]},'highlights'),/已有 1 条.*尚未核对/);
+  assert.doesNotMatch(readingInfo({readingStats:{progress:22,readTime:0}}),/0 秒/);
+  assert.match(readingInfo({readingStats:{progress:22,readTime:null}}),/进度 22%.*时长未获取/);
+  assert.equal(ratingResult('timeout'),'查询超时');
+  assert.equal(ratingResult('toString'),'未核实评分');
 });
 
 test('closing during a request discards late results and stops further reads',async()=>{

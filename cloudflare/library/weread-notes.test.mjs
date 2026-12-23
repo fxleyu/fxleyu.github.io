@@ -122,6 +122,18 @@ test('a mismatched book or a broken review cursor never produces a partial expor
   }
 });
 
+test('standalone export refuses any incomplete bookmark page, even with valid reviews',async t=>{
+  const {api,replies}=setup(t);
+  for (const hasMore of [true,1,'1','unknown']) {
+    replies[highlights]=[{hasMore,updated:[{type:1,markText:'EXCLUDED'}]}];
+    replies[mine]=[{reviews:[{review:{star:4,content:'EXCLUDED'}}]}];
+    const result=await api('notes',{bookId:'selected'},502);
+    assert.match(result.error,/划线未取全/);
+    assert.doesNotMatch(JSON.stringify(result),/EXCLUDED/);
+    assert.equal(result.notes,undefined);
+  }
+});
+
 test('anonymous, disabled and invalid book requests do not call the gateway',async t=>{
   const {api,calls,env}=setup(t);
   for(const path of ['notebooks','notes']) await api(path,{bookId:'selected'},401,false);

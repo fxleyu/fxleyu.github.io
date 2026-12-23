@@ -451,6 +451,167 @@ test('a mismatched review page or an unavailable bookmark feed preserves only th
   assert.ok(annotations.every(n=>n.chapter==='第五章'));
 });
 
+test('partial bookmarks preserve successful copies and retry just the failed kind',async t=>{
+  const {sync,current,replies,calls,line,api,catalog}=annotated(t);
+  await sync({shareHighlights:false,shareStats:false});
+  const first=await current();
+  assert.equal(first.wereadSync.sourcePrivate,false);
+  for (const [key,n] of Object.entries({highlights:1,thoughts:1,reviews:0,progress:1})) {
+    const item=first.wereadSync[key];
+    assert.equal(item.status,'ok');
+    assert.equal(item.count,n);
+    assert.equal(item.lastSuccessAt,item.attemptedAt);
+    assert.ok(Number.isFinite(Date.parse(item.lastSuccessAt)));
+    assert.equal(item.reason,'');
+  }
+  replies['/shelf/sync'].books[0].secret=1;
+  replies['/book/bookmarklist']={updated:[{...line,markText:'EXCLUDED'}],hasMore:'1'};
+  await sync({updateOnly:true,syncReading:true});
+  const partial=await current();
+  assert.equal(partial.public,true);
+  assert.equal(partial.wereadSync.sourcePrivate,true);
+  assert.equal(partial.wereadSync.highlights.status,'failed');
+  assert.equal(partial.wereadSync.highlights.count,1);
+  assert.equal(partial.wereadSync.highlights.lastSuccessAt,first.wereadSync.highlights.lastSuccessAt);
+  assert.match(partial.wereadSync.highlights.reason,/划线/);
+  assert.doesNotMatch(JSON.stringify(partial),/EXCLUDED/);
+  assert.doesNotMatch(JSON.stringify(await api('preview')),/wereadSync|sourcePrivate|lastSuccessAt|划线未取全|mark-1/);
+  assert.deepEqual(partial.wereadSharing,first.wereadSharing);
+  await sync({updateOnly:true});
+  const before=await current();
+  assert.deepEqual(before.wereadSync.highlights,partial.wereadSync.highlights);
+  replies['/book/bookmarklist']={updated:[]};
+  calls.length=0;
+  await sync({updateOnly:true,retryFailed:true});
+  assert.deepEqual(calls.map(c=>c.api_name),['/shelf/sync','/book/bookmarklist']);
+  assert.deepEqual(catalog.requests,[]);
+  const after=await current();
+  assert.deepEqual(after.wereadNotes,before.wereadNotes.filter(n=>n.kind==='thought'));
+  assert.deepEqual(after.readingStats,before.readingStats);
+  assert.deepEqual(after.wereadSharing,before.wereadSharing);
+  for (const key of ['thoughts','progress','reviews']) assert.deepEqual(after.wereadSync[key],before.wereadSync[key]);
+  assert.equal(after.wereadSync.highlights.status,'ok');
+  assert.equal(after.wereadSync.highlights.count,0);
+  calls.length=0;
+  assert.equal((await sync({updateOnly:true,retryFailed:true})).skipped,1);
+  assert.deepEqual(calls.map(c=>c.api_name),['/shelf/sync']);
+  assert.deepEqual(await current(),after);
+});
+
+test('failed owner feed does not turn missing notes into zero successful notes, or refresh disabled reviews',async t=>{
+  const {sync,current,replies,calls,thought}=annotated(t);
+  replies['/review/list/mine']={errcode:4,errmsg:'EXCLUDED'};
+  replies['/book/bookmarklist']={errcode:4};
+  await sync({includeReviews:false,publishNew:false});
+  const first=await current();
+  assert.equal(first.wereadSync.reviews,undefined);
+  assert.equal(first.wereadNotes,undefined);
+  assert.equal(first.wereadSync.thoughts.status,'failed');
+  assert.equal(first.wereadSync.thoughts.lastSuccessAt,'');
+  assert.equal(first.wereadSync.thoughts.count,null);
+  assert.doesNotMatch(JSON.stringify(first),/EXCLUDED/);
+  replies['/review/list/mine']={reviews:[{review:thought},{review:{star:4,content:'EXCLUDED'}}]};
+  replies['/book/bookmarklist']={updated:[]};
+  calls.length=0;
+  await sync({updateOnly:true,retryFailed:true});
+  assert.deepEqual(calls.map(c=>c.api_name).sort(),['/book/bookmarklist','/review/list/mine','/shelf/sync']);
+  const recovered=await current();
+  assert.equal(recovered.wereadSync.thoughts.count,1);
+  assert.equal(recovered.wereadSync.thoughts.status,'ok');
+  assert.equal(recovered.wereadSync.reviews,undefined);
+  assert.equal(recovered.public,false);
+  assert.doesNotMatch(JSON.stringify(recovered),/EXCLUDED/);
+});
+
+test('a malformed thought does not roll back a valid highlight and can be retried in isolation',async t=>{
+  const {sync,current,replies,calls,thought,line}=annotated(t);
+  await sync({includeReviews:false});
+  replies['/review/list/mine']={reviews:[{review:{...thought,content:'a'.repeat(60001)}}]};
+  line.markText='新的划线';
+  await sync({includeReviews:false});
+  const partial=await current();
+  assert.equal(partial.wereadSync.thoughts.status,'failed');
+  assert.equal(partial.wereadSync.highlights.status,'ok');
+  assert.deepEqual(partial.wereadNotes.map(n=>n.quote||n.content),[line.markText,thought.content]);
+  replies['/review/list/mine']={reviews:[]};
+  calls.length=0;
+  await sync({updateOnly:true,retryFailed:true});
+  assert.deepEqual(calls.map(c=>c.api_name),['/shelf/sync','/review/list/mine']);
+  const after=await current();
+  assert.equal(after.wereadSync.thoughts.status,'ok');
+  assert.deepEqual(after.wereadNotes.map(n=>n.quote),[line.markText]);
+});
+
+test('retrying only reviews does not reuse the shared feed to replace successful thoughts',async t=>{
+  const {sync,current,replies,calls}=annotated(t);
+  replies['/review/list']={errcode:4};
+  await sync();
+  const before=await current();
+  assert.equal(before.wereadSync.reviews.status,'failed');
+  assert.equal(before.wereadSync.thoughts.status,'ok');
+  replies['/review/list']={reviewsCnt:12};
+  replies['/review/list/mine']={reviews:[{review:{star:4,content:'评价'}}]};
+  calls.length=0;
+  await sync({updateOnly:true,retryFailed:true});
+  assert.deepEqual(calls.map(c=>c.api_name).sort(),['/book/info','/review/list','/review/list/mine','/shelf/sync']);
+  const after=await current();
+  assert.deepEqual(after.wereadNotes,before.wereadNotes);
+  assert.deepEqual(after.wereadSync.thoughts,before.wereadSync.thoughts);
+  assert.equal(after.wereadSync.reviews.status,'ok');
+  assert.equal(after.wereadSync.reviews.count,1);
+  assert.match(after.wereadRatingInfo,/12 条点评/);
+  assert.match(after.wereadReview,/评价/);
+});
+
+test('book and audio opening timestamps alone do not count as reading, and manual status wins over progress',async t=>{
+  const {api,replies,current,sync,edit}=annotated(t);
+  replies['/shelf/sync'].books[0].readUpdateTime=1700000001;
+  replies['/book/getprogress'].book={progress:0,recordReadingTime:0,updateTime:1700000001};
+  replies['/album/info'].albumInfoExtra.listenTime=0;
+  await sync({ids:['a','album:a']});
+  const {books}=await api('state');
+  assert.deepEqual(books.map(b=>b.status),['unread','unread']);
+  assert.deepEqual(Object.keys(books[1].wereadSync).sort(),['progress','sourcePrivate']);
+  await edit({status:'finished'});
+  replies['/book/getprogress'].book.progress=18;
+  await sync({updateOnly:true});
+  assert.equal((await current()).status,'finished');
+  assert.equal((await current()).readingStats.progress,18);
+  await edit({status:'paused'});
+  replies['/book/getprogress'].book.progress=100;
+  await sync({updateOnly:true,syncReading:true});
+  assert.equal((await current()).status,'paused');
+  assert.equal((await current()).readingStats.progress,100);
+  await edit({statusManual:false});
+  await sync({updateOnly:true});
+  assert.equal((await current()).status,'finished');
+  const preview=(await api('preview')).books.find(b=>b.slug===books[0].slug);
+  assert.match(preview.notes.find(n=>n.kind==='note').content,/100%/);
+  assert.doesNotMatch(JSON.stringify(preview),/0 秒/);
+});
+
+test('reading refresh respects deleted copies, edited reviews and hidden sharing, and does not enrich or add books',async t=>{
+  const {api,sync,current,replies,edit,catalog,calls}=annotated(t);
+  await sync({publishNew:false,shareThoughts:false});
+  const before=await current();
+  const mark=before.wereadNotes.find(n=>n.kind==='highlight');
+  await edit({removeWereadNotes:[mark.key],deleteReadingStats:true,wereadReview:'我写的评价',wereadRatingInfo:'已核对'});
+  const edited=await current();
+  replies['/review/list/mine'].reviews.push({review:{star:4,content:'EXCLUDED'}});
+  calls.length=0;
+  const result=await sync({ids:['a','b'],updateOnly:true,syncReading:true});
+  assert.equal(result.added,0);
+  assert.equal(result.skipped,1);
+  assert.equal((await api('state')).books.length,1);
+  assert.deepEqual(catalog.requests,[]);
+  const after=await current();
+  for (const key of ['public','wereadNotes','wereadSharing','wereadRemoved','wereadReview','wereadRatingInfo'])
+    assert.deepEqual(after[key],edited[key]);
+  assert.equal(after.readingStats,undefined);
+  assert.doesNotMatch(JSON.stringify(after),/EXCLUDED/);
+  assert.equal(calls.some(c=>c.api_name==='/book/info'||c.api_name==='/review/list'),false);
+});
+
 test('progress returned for another book cannot replace or publish this book’s statistics',async t=>{
   const {sync,current,visible,replies}=annotated(t);
   await sync();
@@ -989,7 +1150,10 @@ test('progress updates preserve edits and links, with only formatted per-book st
   assert.equal(current.readingStats.readTime,7252);
   replies['/book/getprogress']={errcode:4};
   assert.equal((await api('weread/import',{ids:['a']})).skipped,1);
-  assert.deepEqual((await api('state')).books[1],current);
+  const afterFailure=(await api('state')).books[1];
+  assert.deepEqual({...afterFailure,wereadSync:current.wereadSync},current);
+  assert.equal(afterFailure.wereadSync.progress.status,'failed');
+  assert.equal(afterFailure.wereadSync.progress.lastSuccessAt,current.wereadSync.progress.lastSuccessAt);
   const preview=await api('preview');
   assert.equal(preview.books.length,1);
   assert.equal(preview.books[0].location,'Desk');
@@ -1033,8 +1197,14 @@ test('stats use server totals in seconds and distinct periods, preserve zero and
 test('no gateway call for invalid selection, invalid options, anonymous, disabled or unconfigured requests',async t=>{
   const {api,calls,env,catalog}=setup(t);
   for(const ids of [[],[''],['../a'],['a',{}],Array(11).fill('a')]) await api('weread/import',{ids},400);
-  for(const key of ['enrich','includeReviews','publishNew','publishExisting','shareHighlights','shareThoughts','shareStats']) {
+  for(const key of ['enrich','includeReviews','publishNew','publishExisting','shareHighlights','shareThoughts','shareStats','syncReading','retryFailed']) {
     for(const value of ['true','false',1,null,{},[]]) await api('weread/import',{ids:['a'],[key]:value},400);
+  }
+  for (const mode of ['syncReading','retryFailed']) {
+    for(const fields of [{updateOnly:false},{enrich:true},{includeReviews:true},{shareHighlights:true},{shareStats:false},
+      {publishExisting:true},{syncReading:true,retryFailed:true},{ids:['a','b','c','d']}]) {
+      await api('weread/import',{ids:['a'],updateOnly:true,[mode]:true,...fields},400);
+    }
   }
   await api('weread/stats',{mode:'daily'},400);
   await api('books',{books:[{title:'Unverified',source:'weread-shelf',externalId:'a'}]},400);

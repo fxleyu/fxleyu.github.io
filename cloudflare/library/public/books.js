@@ -1,4 +1,4 @@
-import { $, all, esc, join, field, area, select, day, today, state, statuses, media, normalize, api, safeLink,
+import { $, all, esc, join, field, area, select, day, today, state, statuses, statusLabel, media, normalize, api, safeLink,
   bindTask, bindDelete, formDialog, report, saved, addRows } from './common.js';
 import { readingInfo } from './reading.js';
 
@@ -265,9 +265,9 @@ export function editBook(book = {}, replace, options = {}) {
         ${editing||replace?`<div class="book-lookup">
           <div data-current-cover></div>
           <div><strong data-current-title></strong><small data-current-key></small></div>
-          <button type="button" data-complete>补全元信息</button>
+          <button type="button" data-complete>补全书籍资料</button>
         </div>`:''}
-        <label for="lookup">查找书目 <span class="muted">· 按书名最多推荐 5 个版本</span></label>
+        <label for="lookup">先查书，核对版本 <span class="muted">· 按书名最多推荐 5 个版本</span></label>
         <div class="inline">
           <input aria-label="书目关键词" placeholder="书名、ISBN 或豆瓣条目链接" value="${esc(book.title || book.isbn)}" id="lookup">
           <button type="button" data-lookup>查找</button>
@@ -283,6 +283,7 @@ export function editBook(book = {}, replace, options = {}) {
         ${aiOption(options.ai)}
         <div id="matches" aria-live="polite"></div>
       </div>`}
+    <h3>书籍资料</h3>
     <div class="fields">
       ${field('书名 *','title',book.title,'required maxlength="400"')}
       ${field('作者','author',book.author)}
@@ -290,9 +291,13 @@ export function editBook(book = {}, replace, options = {}) {
       ${field('出版日期','publishedDate',book.publishedDate,'placeholder="如 2025-01"')}
       ${field('ISBN','isbn',book.isbn,'placeholder="10 或 13 位"')}
       ${field('分类','category',book.category,'placeholder="如 文学"')}
-      ${select('阅读状态','status',statuses,book.status||'unread')}
+      ${select('阅读状态','status',{...statuses,unread:statusLabel({...book,status:'unread'})},book.status||'unread')}
       ${select('载体','medium',media,book.medium||'paper')}
+      ${book.source==='weread-shelf'?`<label class="check wide"><input type="checkbox" name="statusManual" ${(book.statusManual??book.status==='paused')?'checked':''}>固定阅读状态，更新微信进度时保留我的选择</label>`:''}
       ${field('藏本位置 · 随书公开','location',book.location,'placeholder="如 书房 A 架第 3 层"','wide')}
+    </div>
+    <details class="book-section"><summary>封面与简介 <small data-cover-label></small></summary>
+    <div class="fields">
       ${area('简介','description',book.description)}
       ${privateOnly?'':`<input type="hidden" name="descriptionSource" value="${descriptionOrigin(book)}">
         <small class="wide description-credit" role="status" data-description-source></small>`}
@@ -303,8 +308,8 @@ export function editBook(book = {}, replace, options = {}) {
             <button type="button" class="link" data-remove-cover>移除封面</button></div>
           <small role="status" data-cover-status></small>
         </div></div>`}
-    </div>
-    ${privateOnly?'':`<p class="muted">发布时同步站内书封、上传的缩略图以及微信读书、豆瓣、Open Library、Google Books 支持的书封。请仅使用可公开的图片。其他外链使用排版书封。</p><div class="split"><h3>豆瓣评分</h3>
+    </div></details>
+    ${privateOnly?'':`<p class="muted">发布时同步站内书封、上传的缩略图以及微信读书、豆瓣、Open Library、Google Books 支持的书封。请仅使用可公开的图片。其他外链使用排版书封。</p><details class="book-section"><summary>豆瓣评分 <small data-score-label></small></summary><div class="split">
       <a data-douban target="_blank" rel="noreferrer">去豆瓣核对 ↗</a></div>
       <p class="muted">请按版本人工核对。暂无评分时留空。</p>
       <div class="fields">
@@ -312,8 +317,11 @@ export function editBook(book = {}, replace, options = {}) {
         ${field('评分','doubanRating',book.doubanRating,'type="number" min="0" max="10" step="0.1" inputmode="decimal"')}
         ${field('核对日期','ratingUpdatedAt',day(book.ratingUpdatedAt),'type="date" max="'+today()+'"')}
       </div>
-      <p class="muted" id="rating-hint" role="status"></p>
-      <h3>公开书架</h3>
+      <p class="muted" id="rating-hint" role="status"></p></details>
+      <h3>公开范围与评价</h3>
+      ${book.wereadSync?.sourcePrivate?'<p class="callout">微信读书中已设为私密。请核对本书在公开书架上的分享范围。</p>':''}
+      <label class="check"><input type="checkbox" name="public" ${book.public?'checked':''}>列入下次公开发布</label>
+      <small data-visibility></small>
       <div class="fields">
         ${book.source==='weread-shelf'?`
           <label class="field wide">微信读书全站评分与统计 · 随书公开
@@ -327,7 +335,6 @@ export function editBook(book = {}, replace, options = {}) {
         ${field('关联文章','articleUrl',book.articleUrl,'placeholder="主页文章地址"','wide')}
       </div>
       ${book.source==='weread-shelf'?sharingControls(book):''}
-      <label class="check"><input type="checkbox" name="public" ${book.public?'checked':''}>列入下次公开发布</label>
       <p class="muted">确认发布后，读者能看到这本书的封面、载体、评价、原创短评、藏本位置、馆内关联笔记及勾选公开的微信读书内容。保存只更新馆内数据。</p>`}`;
   const d = formDialog(editing?'编辑藏书':replace?'核对版本':'手动录入',body,replace?'确定版本':editing?'保存修改':'确认入库',async values => {
     if (encodingCover) throw Error('请等待封面处理完毕。');
@@ -343,14 +350,29 @@ export function editBook(book = {}, replace, options = {}) {
       data.ratingUpdatedAt = rating ? values.ratingUpdatedAt||today() : '';
       if (verifyEdition && !confirm('书目信息已修改。请确认保留的出版信息、封面和豆瓣条目属于这个版本。继续保存？')) return false;
     }
-    if (book.source==='weread-shelf'&&!applySharingChanges(data,d)) return false;
+    if (book.source==='weread-shelf') {
+      if (!applySharingChanges(data,d)) return false;
+      data.statusManual=!!values.statusManual;
+      delete data.wereadSync;
+    }
     if (replace) replace(data);
     else if (editing) { await api(path,data,'PUT'); await saved('已保存修改'); }
     else await addRows('books',[data]);
   },{side:editing?'<button type="button" class="link danger" data-delete>删除藏书</button>':''});
   showImage(d,options.image);
+  for (const el of all('.book-section input',d)) el.addEventListener('invalid',()=>{el.closest('details').open=true;});
   if (editing) bindDelete(d,path,`确定从馆内删除《${book.title}》？公开书目还需重新发布才能撤下。`);
   if (privateOnly) return;
+  const sharing=$('[name=public]',d);
+  sharing.onchange=()=>{ $('[data-visibility]',d).textContent=sharing.checked?
+    '保存后请到「发布」核对，确认发布后才会更新公开书架。':'下次发布不包含。已公开的内容需等新版上线后才会撤下。'; };
+  if (options.withdraw) {
+    sharing.checked=false;
+    sharing.focus({preventScroll:true});
+    sharing.scrollIntoView({block:'center'});
+  }
+  sharing.onchange();
+  if (book.source==='weread-shelf') $('[name=status]',d).onchange=()=>{ $('[name=statusManual]',d).checked=true; };
   if (options.focusSharing) {
     const control=$('[data-share]',d);
     control?.focus({preventScroll:true});
@@ -376,6 +398,12 @@ export function editBook(book = {}, replace, options = {}) {
     };
   }
   const f = $('form',d).elements;
+  const updateLabels=()=>{
+    $('[data-cover-label]',d).textContent=[f.coverUrl.value?'已有封面':'缺少封面',f.description.value?'已有简介':'缺少简介'].join(' · ');
+    $('[data-score-label]',d).textContent=f.doubanRating.value||'暂无豆瓣评分';
+  };
+  for (const section of all('.book-section',d)) section.ontoggle=updateLabels;
+  updateLabels();
   const target=$('#matches',d);
   const query=$('#lookup',d);
   const complete=$('[data-complete]',d);
@@ -506,6 +534,8 @@ export function editBook(book = {}, replace, options = {}) {
       const warnings=[replace.length?'将覆盖'+namesOf(replace)+'。':'',clear.length?'将清空旧版的'+namesOf(clear)+'。':''].join('');
       if (warnings&&!confirm(warnings+'确认采用？')) return;
       write(merged);
+      if (changed.some(k=>['coverUrl','description'].includes(k))) f.description.closest('details').open=true;
+      if (changed.some(k=>['doubanUrl','doubanRating','ratingUpdatedAt'].includes(k))) f.doubanUrl.closest('details').open=true;
       if (!verifyEdition||update!=null&&differentEdition(before,picked)) reference=read();
       checkVersion();
       query.value=f.title.value||f.isbn.value;
@@ -626,7 +656,7 @@ export function openPhoto() {
     </div>
     <p class="callout">点击「开始识别」才会将压缩照片发送至 OpenAI，消耗 API 额度。请先检查画面中的私人信息。识别后需逐本核对并确认入库。</p>
     ${aiOption()}
-    <small>勾选后自动查找前 12 本，后续条目由你选择是否继续。</small>
+    <small>勾选辅助查书后，还会自动查找前 12 本书的资料。其余图书可以逐本查找。</small>
     <p role="status" data-processing></p>`,'开始识别',async ()=>{
     if (!image) throw Error('请先选择照片。');
     const text=$('[data-processing]',d);

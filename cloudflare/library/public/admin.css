@@ -105,6 +105,28 @@ button.note-toggle {background:none;border:0;padding:0;gap:15px;width:100%;justi
 .note-chapters .note .link {min-height:34px;font-size:14px}
 .note-chapters [data-manage-copy] {color:var(--muted)}
 .note-chapters blockquote,.note-chapters .prose {line-height:1.85;margin:6px 0 0}
+.reading-label {display:inline-block;vertical-align:2px;color:var(--blue);background:var(--tint);font:500 13px/1.7 system-ui;padding:0 7px;border-radius:4px}
+.preview-book summary {display:flex;align-items:center;gap:16px;list-style:none}
+.preview-book summary::after {content:"＋";color:var(--blue);margin-left:auto}
+.preview-book[open] summary::after {content:"−"}
+.preview-book small {display:block}
+.preview-book dd {white-space:pre-line}
+.preview-cover {width:54px;height:76px;object-fit:contain;flex:none}
+.old-value {border-left:2px solid var(--line);padding-left:14px;color:var(--muted);margin-bottom:14px}
+.private-warning {padding:16px;margin:18px 0;border:1px solid #dcaf82;border-radius:6px}
+.private-warning h3 {color:var(--red);font-size:17px;margin-bottom:10px}
+[data-preview]>.split,[data-preview]>.split .actions,.heading .actions,.sync-hint .actions {flex-wrap:wrap}
+[data-preview]>.callout,[data-preview]>h3 {margin-top:22px}
+[data-preview] button.link {min-height:32px}
+#submitted-message:empty {display:none}
+.book-section {padding:16px 0}
+.book-section summary {color:var(--blue);font-size:16px}
+.book-section summary small {margin-left:12px}
+.book-section[open] summary small {display:none}
+.book-section[open] summary {margin-bottom:16px}
+.book-section+h3,.book-section+.muted+h3 {margin-top:22px}
+.sync-hint summary {font:500 15px/1.7 system-ui;color:var(--blue)}
+.sync-hint .check {align-items:baseline}
 .empty {text-align:center;padding:clamp(40px,8vh,100px) 0}
 .empty svg {margin-bottom:16px}
 .empty p {font-size:15px;color:var(--muted);margin:10px 0 4px}
@@ -299,6 +321,16 @@ dialog .error {margin:0 24px 18px}
   .actions {gap:10px}
   .heading .actions:not(:empty) {width:100%}
   .heading .actions button {flex:1;padding:8px}
+  .heading .actions:has(#quick-shelf) {display:grid;grid-template-columns:1fr 1fr}
+  #quick-shelf {grid-column:1/-1}
+  #rows:not(.grid) .book {grid-template-columns:minmax(0,1fr)}
+  #rows:not(.grid) .open,#rows:not(.grid) .book-actions {grid-column:1;grid-row:auto;justify-content:flex-start}
+  #rows:not(.grid) .book-options {display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline;text-align:left;margin-top:8px}
+  .preview-book dl {grid-template-columns:66px minmax(0,1fr)}
+  .preview-book summary {gap:10px;font-size:16px}
+  .preview-cover {width:42px;height:60px}
+  .preview-book summary::after {flex:none}
+  .sync-hint .actions button {padding-inline:10px}
   .split {flex-wrap:wrap;gap:6px}
   .candidate .split {font-size:14px}
   footer.wrap {font-size:12px}
@@ -378,4 +410,31 @@ dialog .error {margin:0 24px 18px}
   .cover-field .cover {height:108px;width:76px}
   .cover-controls .actions {gap:8px}
   .cover-controls .button {padding-inline:9px}
+}
+
+/* WeRead actions, saved sync outcomes and the sharing review. */
+.weread-shelf>.actions:first-child {margin-top:0}
+.weread-shelf .split {margin-top:16px}
+.sync-history,.rating-missing {border:0;padding:12px 0 0}
+.sync-history summary,.rating-missing summary {font-size:16px;padding:8px 0}
+.sync-history>div,.shelf-dialog [data-scopes]>div {padding:12px 0;border-top:1px solid var(--line)}
+.sync-history dl {grid-template-columns:96px minmax(0,1fr);font-size:14px;gap:6px 12px;margin:8px 0 0}
+.sync-history dd {font-variant-numeric:tabular-nums}
+.weread-stats h2 small {display:inline;font:500 14px/1.6 system-ui}
+.shelf-dialog .shelf-tools,.shelf-dialog .shelf-options {margin-top:12px}
+.shelf-dialog [data-reviews],.shelf-dialog .share-options,.shelf-dialog [data-new]:not([hidden])+[data-existing] {margin-top:10px}
+.shelf-dialog [data-review]>strong {color:var(--blue)}
+.shelf-dialog .bar {flex-wrap:wrap}
+.notebook .bar small {min-width:0}
+@media(max-width:560px) {
+  .weread-shelf .actions {display:grid;grid-template-columns:1fr}
+  .weread-shelf .actions button {width:100%}
+  .shelf-dialog .check {font-size:14px;gap:8px}
+  .shelf-dialog .shelf-options {padding:12px}
+  .shelf-dialog .shelf-options small {margin-left:26px}
+  .shelf-dialog .bar [data-selected] {flex-basis:100%}
+  .shelf-dialog .bar button,.notebook .bar button {font-size:14px;padding-inline:8px}
+  .shelf-dialog .bar button[type=submit] {flex-shrink:1}
+  .shelf-dialog .modal-title h2,.notebook .modal-title h2 {font-size:20px}
+  .notebook .bar [data-close] {display:none}
 }

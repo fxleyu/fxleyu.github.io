@@ -4,7 +4,7 @@ import test from 'node:test';
 import vm from 'node:vm';
 
 const source = await readFile(new URL('../assets/js/library.js', import.meta.url), 'utf8');
-const { selectBooks, joinCatalog } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
+const { selectBooks, joinCatalog, matchingNotes } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
 
 const books = [
     { slug: 'a', title: '书 10', author: 'Tom', category: '设计', status: 'finished', isbn: '978-1-2345-6789-7', doubanRating: null },
@@ -28,6 +28,33 @@ test('published locations, note text and tags are searchable alongside legacy re
         title: '摘录', chapter: '第一章', quote: '推理', content: '重读', tags: ['逻辑']
     }] };
     assert.deepEqual(selectBooks([...books, annotated], { query: 'Tom A架 第一章 推理 重读 逻辑' }), [annotated]);
+});
+
+const stats = { kind: 'note', title: '微信读书阅读统计', chapter: '', quote: '', content: '进度 22%', tags: [] };
+const marked = { ...books[3], medium: 'ebook', category: '软件工程/架构设计', group: '技术', notes: [
+    stats, { ...stats, kind: 'highlight', title: '微信读书划线', chapter: '第一章', quote: '一个 Ｃ-ＰＵ。', content: '' },
+    { ...stats, kind: 'thought', title: '微信读书想法', chapter: '第二章', content: '另一种解法', tags: ['CPU', 'C++'] }
+] };
+
+test('group, original category, medium, content and historical status are independent', () => {
+    const legacy = { ...books[3], medium: 'paper', group: '技术', filter: 'legacy-unread', articleUrl: '/post/', notes: [stats] };
+    const catalog = [legacy, marked, books[0]];
+    assert.deepEqual(selectBooks(catalog, { category: 'group:技术' }), [legacy, marked]);
+    assert.deepEqual(selectBooks(catalog, { category: 'category:技术' }), [legacy]);
+    assert.deepEqual(selectBooks(catalog, { medium: 'ebook', content: 'notes', status: 'unread' }), [marked]);
+    assert.deepEqual(selectBooks(catalog, { content: 'notes' }), [marked]);
+    assert.deepEqual(selectBooks(catalog, { content: 'article', status: 'legacy-unread' }), [legacy]);
+    assert.deepEqual(selectBooks(catalog, { medium: 'paper', query: 'CPU' }), []);
+});
+
+test('snippets preserve punctuation, skip stats, and link to the original numbered note before grouping', () => {
+    assert.deepEqual(matchingNotes(marked, 'CPU').map(n => [n.number, n.chapter, n.match]),
+        [[1, '第一章', 'Ｃ-ＰＵ'], [2, '第二章', 'CPU']]);
+    assert.equal(matchingNotes(marked, '技术 C++')[0].number, 2);
+    assert.equal(matchingNotes(marked, '第二章 解法')[0].match, '解法');
+    assert.deepEqual(matchingNotes(marked, '进度'), []);
+    assert.deepEqual(matchingNotes(marked, '  '), []);
+    assert.deepEqual(matchingNotes(books[0], '解法'), []);
 });
 
 test('ordering is stable, keeps different editions and sorts missing scores below zero', () => {
