@@ -106,6 +106,43 @@ test('each linked copy retains its own detail and note target in the public card
     assert.throws(() => joinCatalog(catalog, 'public-v1', [cardFor(ebook, paper), cards[1]]), /order/);
 });
 
+const record = {
+    ...paper, publisher: '', publishedDate: '', coverUrl: '', doubanUrl: '', ratingUpdatedAt: '',
+    review: '', articleUrl: '', location: '书房', notes: []
+};
+const { isbn, ...digital } = {
+    ...record, slug: 'ebook', medium: 'ebook', location: '书库', notes: ebook.notes, status: 'reading'
+};
+
+test('one catalog ISBN supplies independent searchable copies without changing the versioned release', () => {
+    const { workSlug, ...other } = { ...record, slug: 'other', isbn: '9781111111113' };
+    const release = { version: 'v2', books: [{ ...record, copies: [digital] }, other] };
+    const before = structuredClone(release);
+    const cards = [cardFor(record, digital), cardFor(other)];
+    const rows = joinCatalog(release, 'v2', cards);
+    assert.deepEqual(release, before);
+    assert.equal(rows.length, 3);
+    assert.equal(groupCopies(rows).length, 2);
+    assert.deepEqual(rows.map(b => b.isbn), [isbn, isbn, other.isbn]);
+    assert.deepEqual(rows.map(b => b.location), ['书房', '书库', '书房']);
+    assert.ok(rows.every(b => !('copies' in b)));
+    assert.equal(selectBooks(rows, { query: isbn + ' 电子书 CPU' })[0].slug, 'ebook');
+    assert.deepEqual(selectBooks(rows, { query: isbn + ' 纸书 CPU' }), []);
+    assert.equal(selectBooks(rows, { content: 'notes' }).length, 1);
+});
+
+test('additional copies cannot supply another ISBN, private fields, nested copies or conflicting work links', () => {
+    const join = book => joinCatalog({ version: 'v2', books: [book] }, 'v2', [cardFor(record, digital)]);
+    for (const change of [{ isbn }, { copies: [] }, { workSlug: 'other' }, { private: 1 },
+        { title: { private: 1 } }, { notes: [{ ...stats, content: { private: 1 } }] },
+        { notes: [{ ...stats, other: 'secret' }] }, { notes: [{ ...stats, tags: [{}] }] }]) {
+        assert.throws(() => join({ ...record, copies: [{ ...digital, ...change }] }), /Invalid catalog/);
+    }
+    for (const change of [{ copies: [] }, { copies: null }, { isbn: ' ' }, { workSlug: '' }]) {
+        assert.throws(() => join({ ...record, copies: [digital], ...change }), /Invalid catalog/);
+    }
+});
+
 test('only a matching catalog may rearrange the static cards and attached articles are searchable', () => {
     const catalog = { version: 'public-v1', books };
     const cards = books.map(book => cardFor(book));

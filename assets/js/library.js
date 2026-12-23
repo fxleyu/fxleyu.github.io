@@ -121,11 +121,48 @@ function showMatches(copies, query, expanded) {
     card.append(details);
 }
 
+// Each additional copy inherits only its parent ISBN. Never transfer the
+// parent's notes, status or location, and never modify the release itself.
+const copyFields = new Set(['slug', 'title', 'author', 'publisher', 'publishedDate', 'category', 'status',
+    'description', 'coverUrl', 'doubanUrl', 'doubanRating', 'ratingUpdatedAt', 'review', 'articleUrl',
+    'medium', 'location', 'notes', 'workSlug']);
+const noteFieldsAllowed = new Set(['title', 'chapter', 'kind', 'content', 'quote', 'tags']);
+
+function exactFields(row, allowed, list) {
+    if (!row || typeof row !== 'object') return false;
+    const keys = Object.keys(row);
+    return keys.length === allowed.size && keys.every(field => {
+        if (!allowed.has(field)) return false;
+        if (field === list) return Array.isArray(row[field]);
+        if (field === 'doubanRating') return row[field] === null || Number.isFinite(row[field]);
+        return typeof row[field] === 'string';
+    });
+}
+
+function expandCopies(records) {
+    return records.flatMap(record => {
+        if (!('copies' in record)) return [record];
+        const { copies, ...primary } = record;
+        if (!Array.isArray(copies) || !copies.length || !primary.isbn?.trim() || !primary.workSlug) {
+            throw new Error('Invalid catalog copies');
+        }
+        return [primary, ...copies.map(copy => {
+            if (!exactFields(copy, copyFields, 'notes') || copy.workSlug !== primary.workSlug ||
+                !copy.notes.every(note => exactFields(note, noteFieldsAllowed, 'tags') &&
+                    note.tags.every(tag => typeof tag === 'string'))) {
+                throw new Error('Invalid catalog copy');
+            }
+            return { ...copy, isbn: primary.isbn };
+        })];
+    });
+}
+
 export function joinCatalog(snapshot, version, cards) {
     if (snapshot?.version !== version || !Array.isArray(snapshot.books)) {
         throw new Error('The catalog version differs from the rendered page');
     }
-    const groups = groupCopies(snapshot.books);
+    const books = expandCopies(snapshot.books);
+    const groups = groupCopies(books);
     if (groups.length !== cards.length) throw new Error('The catalog version differs from the rendered page');
     const bySlug = new Map();
     groups.forEach((group, index) => {
@@ -136,12 +173,12 @@ export function joinCatalog(snapshot, version, cards) {
         }
         for (const [i, book] of group.entries()) {
             const copy = copies[i];
-            if (copy.dataset.slug !== book.slug) throw new Error('The catalog order differs from the rendered page');
+            if (copy.dataset.slug !== book.slug || bySlug.has(book.slug)) throw new Error('The catalog order differs from the rendered page');
             bySlug.set(book.slug, { ...book, card, copy, group: copy.dataset.group, filter: copy.dataset.filter,
                 copyLabel: copy.dataset.label, articleTitle: copy.dataset.article });
         }
     });
-    return snapshot.books.map(book => bySlug.get(book.slug));
+    return books.map(book => bySlug.get(book.slug));
 }
 
 // One same-tab round trip. A direct visit to a book must not restore an unrelated search.

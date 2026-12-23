@@ -1,5 +1,6 @@
 import { $, all, esc, join, area, field, select, bookPicker, formDialog, kinds, media, statuses, state, workKey,
-  safeLink, bindTask, bindDelete, addRows, api, saved, matches, report, notify, candidateLookup, mediumTerms } from './common.js';
+  safeLink, bindTask, bindDelete, addRows, api, saved, matches, report, notify, candidateLookup, mediumTerms,
+  validIsbn, isbnCopies, isbnCopyHint } from './common.js';
 
 const parseTags = text=>[...new Set(text.split(/[,，、\s]+/).filter(Boolean))];
 
@@ -474,7 +475,7 @@ export async function importShelf(selection, updateOnly, progress=()=>{}, enrich
       enrich?`补充资料 ${enriched} 本，新增豆瓣评分 ${rated} 本`:'',
       includeReviews?`更新微信读书评价 ${reviewed} 本`:'',skipped?`跳过 ${skipped} 本`:''];
     const pending=publishCount?`${publishCount} 本书已列入下次发布，请到「发布」核对并确认。`:'';
-    return [counts.filter(Boolean).join('，')+'。',pending,...notices].filter(Boolean).join(' ');
+    return [counts.filter(Boolean).join('，')+'。',added?'同 ISBN 的不同载体自动归入同一书目。':'',pending,...notices].filter(Boolean).join(' ');
   }
   try {
     while (done<ids.length) {
@@ -519,19 +520,36 @@ export function sharingPreview(book,existing,options) {
   return {scope,publish,changed,closed,conflict:!!(book.secret&&publish)};
 }
 
-export function shelfCopyHint(row,lookup) {
-  const copies=lookup(row).filter(b=>b.source!=='weread-shelf'||b.externalId!==row.externalId);
+export function shelfCopyStatus(row,lookup) {
+  const book={...row,isbn:validIsbn(row.isbn)};
+  const copies=lookup(book).filter(b=>b.source!=='weread-shelf'||b.externalId!==row.externalId);
+  const hint=isbnCopyHint(book,copies);
+  if (hint) return {hint,duplicate:isbnCopies(book,copies).some(b=>b.medium===book.medium)};
   const forms=[...new Set(copies.map(b=>media[b.medium||'paper']))].join('、');
-  return forms?`馆内可能已有对应的${forms}。导入后可到「我的藏书」中确认关联。`:'';
+  return {hint:forms?`馆内可能已有对应的${forms}。导入后可到「我的藏书」中确认关联。`:'',duplicate:false};
 }
 
 function chooseShelf({books,ebookCount,albumCount,hasArticles}) {
-  const selectable=b=>b.title&&typeof b.externalId==='string'&&/^(?:album:)?[a-zA-Z0-9_-]{1,160}$/.test(b.externalId);
+  const validRow=b=>b.title&&typeof b.externalId==='string'&&/^(?:album:)?[a-zA-Z0-9_-]{1,160}$/.test(b.externalId);
+  const selectable=b=>validRow(b)&&!copies.get(b.externalId)?.duplicate;
   const selected=new Set();
   const localBooks=()=>new Map(state.books.filter(b=>b.source==='weread-shelf'&&b.externalId).map(b=>[b.externalId,b]));
-  let imported=localBooks(), visible=[], findCopies=candidateLookup(state.books);
-  function copyHint(row,local) {
-    const hint=local?'':shelfCopyHint(row,findCopies);
+  let imported=localBooks(), visible=[];
+  const copies=new Map();
+  function checkCopies() {
+    const lookup=candidateLookup(state.books);
+    copies.clear();
+    for (const b of books) {
+      // Re-importing an existing WeRead item always targets its original ID.
+      if (imported.has(b.externalId)) continue;
+      const status=shelfCopyStatus(b,lookup);
+      copies.set(b.externalId,status);
+      if (status.duplicate) selected.delete(b.externalId);
+    }
+  }
+  checkCopies();
+  function copyHint(row) {
+    const hint=copies.get(row.externalId)?.hint;
     return hint?`<small class="reading-info">${esc(hint)}</small>`:'';
   }
   const remote=new Map(books.map(b=>[b.externalId,b]));
@@ -580,7 +598,7 @@ function chooseShelf({books,ebookCount,albumCount,hasArticles}) {
           shareHighlights:!!values.shareHighlights,shareThoughts:!!values.shareThoughts,shareStats:!!values.shareStats});
       } catch(e) {
         imported=localBooks();
-        findCopies=candidateLookup(state.books);
+        checkCopies();
         choose();
         filter();
         throw e;
@@ -623,7 +641,7 @@ function chooseShelf({books,ebookCount,albumCount,hasArticles}) {
       return `<div><strong>${esc(row.title)}</strong>
         <small>${join([local?'更新':'导入',media[row.medium],row.secret?'私密阅读':'',info.scope,
           info.closed.length?'已关闭分享的项目有'+info.closed.join('、'):''])}</small>
-        ${copyHint(row,local)}
+        ${copyHint(row)}
         ${info.conflict?'<small class="warning">微信已设为私密，本书仍在公开范围内。请到「发布」核对是否撤下。</small>':''}
       </div>`;
     }).join('');
@@ -673,8 +691,8 @@ function chooseShelf({books,ebookCount,albumCount,hasArticles}) {
           ${b.secret?'<span class="warning">私密阅读</span>':''}
           ${local?`<span class="imported">已导入 · ${local.public?'列入下次发布':'下次发布不包含'}</span>`:''}
           ${b.secret&&local?.public?'<small class="warning">微信已设为私密，本书仍在公开范围内。</small>':''}
-          <small>${label}</small>${readingInfo(local||b)}${copyHint(b,local)}
-          ${!selectable(b)?'<small>缺少有效书名或标识，无法导入。</small>':''}</span>
+          <small>${label}</small>${readingInfo(local||b)}${copyHint(b)}
+          ${!validRow(b)?'<small>缺少有效书名或标识，无法导入。</small>':''}</span>
         </label>${remoteLink(b.sourceUrl)}
       </div>`;
     }).join('')||'<p class="muted">暂无匹配图书。</p>';

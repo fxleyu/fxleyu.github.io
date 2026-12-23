@@ -77,20 +77,26 @@ function publicBook(book) {
 }
 
 function checkCatalog(data, version) {
+  const invalid = () => { throw new Error('Invalid or outdated library release'); };
   if (data?.version !== version || Object.keys(data).length !== 2 || !Array.isArray(data.books) ||
-      !data.books.every(publicBook) || new Set(data.books.map(b => b.slug)).size !== data.books.length ||
-      sha256(JSON.stringify(data.books)) !== version) {
-    throw new Error('Invalid or outdated library release');
+      sha256(JSON.stringify(data.books)) !== version) invalid();
+  const groups=new Map(), anchors=new Set(), slugs=new Set(), isbns=new Set();
+  for (const entry of data.books) {
+    if (!entry || typeof entry!=='object') invalid();
+    const {copies,...primary}=entry;
+    if (!publicBook(primary) || (primary.isbn && (!/^97[89]\d{10}$/.test(primary.isbn) || isbns.has(primary.isbn)))) invalid();
+    if (primary.isbn) isbns.add(primary.isbn);
+    if (copies!==undefined && (!primary.isbn || !primary.workSlug || !Array.isArray(copies) || !copies.length ||
+      copies.some(c=>!c || Object.hasOwn(c,'isbn') || c.workSlug!==primary.workSlug))) invalid();
+    for (const book of [primary,...(copies||[]).map(c=>({...c,isbn:primary.isbn}))]) {
+      if ((book!==primary && !publicBook(book)) || slugs.has(book.slug)) invalid();
+      slugs.add(book.slug);
+      if (!Object.hasOwn(book,'workSlug')) continue;
+      if (book.slug===book.workSlug) anchors.add(book.slug);
+      groups.set(book.workSlug,(groups.get(book.workSlug)||0)+1);
+    }
   }
-  const groups=new Map(), anchors=new Set();
-  for (const book of data.books) {
-    if (!Object.hasOwn(book,'workSlug')) continue;
-    if (book.slug===book.workSlug) anchors.add(book.slug);
-    groups.set(book.workSlug,(groups.get(book.workSlug)||0)+1);
-  }
-  for (const [slug,size] of groups) {
-    if (size<2 || !anchors.has(slug)) throw new Error('Invalid or outdated library release');
-  }
+  for (const [slug,size] of groups) if (size<2 || !anchors.has(slug)) invalid();
 }
 
 function checkCover(bytes, digest, ext) {
@@ -101,7 +107,8 @@ function checkCover(bytes, digest, ext) {
 }
 
 async function forEachCover(books, visit) {
-  const covers = [...new Set(books.map(book => book.coverUrl).filter(url => releaseCover.test(url)))];
+  const covers = [...new Set(books.flatMap(book => [book.coverUrl,...(book.copies||[]).map(c=>c.coverUrl)])
+    .filter(url => releaseCover.test(url)))];
   for (let i = 0; i < covers.length; i += 4) {
     await Promise.all(covers.slice(i, i + 4).map(url => {
       const [, digest, ext] = releaseCover.exec(url);

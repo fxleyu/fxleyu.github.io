@@ -46,8 +46,10 @@ export function bookPicker(selected, list = state.books) {
     b.source==='weread-shelf'?'微信读书':'',b.author,b.isbn||b.publisher,b.location].filter(Boolean).join(' · ')])]), selected);
 }
 
-// Only explicit links group copies. Bibliographic matches merely suggest a review.
-export const workKey = b => b.workId ? 'work:'+b.workId : 'book:'+b.id;
+// All copies of a normalized ISBN belong to one edition. A manual link can
+// additionally group different editions without changing their identity.
+export const editionKey = b => b.isbn ? 'isbn:'+b.isbn : 'book:'+b.id;
+export const workKey = b => b.workId ? 'work:'+b.workId : editionKey(b);
 export function groupCopies(books) {
   const groups=new Map();
   for (const b of books) {
@@ -98,10 +100,10 @@ export function copyLabel(book) {
       book.public?'列入下次发布':'下次发布不包含',book.wereadSync?.sourcePrivate?'微信已设为私密':''])}</small>`;
 }
 export function confirmCopies(copies,unlink=false) {
-  const message=unlink?'将第一本从这组移出，其余藏本继续保留。':'请核对下列全部藏本，尤其是同名书、不同译本和分卷。确认后书架将合为一项。';
+  const message=unlink?'标记的书目将从本组移出。同一 ISBN 的所有藏本保持在一起。':'请核对下列全部藏本，尤其是同名书、不同译本和分卷。确认后书架将合为一项。';
   return formDialog(unlink?'解除藏本关联':'确认关联藏本',
     `<p class="batch-help">${message}各藏本的资料、笔记和公开设置保持独立，提交发布后公开书架才会更新。</p>
-    ${copies.map((b,i)=>`<div class="copy-record">${unlink&&!i?'<small class="warning">移出此藏本</small>':''}${copyLabel(b)}</div>`).join('')}`,
+    ${copies.map(b=>`<div class="copy-record">${unlink&&editionKey(b)===editionKey(copies[0])?'<small class="warning">随书目移出</small>':''}${copyLabel(b)}</div>`).join('')}`,
     unlink?'确认解除':'确认关联',async()=>{
       await api('/api/books/'+(unlink?'unlink':'link'),{
         ids:copies.map(b=>b.id),versions:copies.map(b=>b.updatedAt||'')
@@ -241,5 +243,36 @@ export async function addRows(path, rows) {
     }
   }
   const hint=path==='books'&&added&&rows.some(b=>b.public===true)?'。请到「发布」核对并确认，公开书架才会更新。':'';
-  await saved(`已新增 ${added} 条${skipped ? '，跳过重复 '+skipped+' 条' : ''}${hint}`);
+  const grouped=path==='books'&&added&&rows.some(b=>b.isbn)?'。相同 ISBN 的不同载体自动归入同一书目':'';
+  await saved(`已新增 ${added} 条${skipped ? '，跳过重复 '+skipped+' 条' : ''}${grouped}${hint}`);
+}
+
+export function isbn13(input) {
+  const n = String(input||'').normalize('NFKC').replace(/[‐‑‒–—−]/g,'-')
+    .replace(/^isbn(?:\s*-\s*1[03])?\s*:?\s*/i,'').replace(/[\s-]/g,'').toUpperCase();
+  if (!n) return '';
+  const check = s => (10 - [...s].reduce((sum,c,i)=>sum+(i%2?3:1)*Number(c),0)%10)%10;
+  if (/^97[89]\d{10}$/.test(n) && Number(n[12]) === check(n.slice(0,12))) return n;
+  if (n!=='0000000000' && /^\d{9}[\dX]$/.test(n) && [...n].reduce((sum,c,i)=>sum+(10-i)*(c==='X'?10:Number(c)),0)%11===0) {
+    const head = '978'+n.slice(0,9);
+    return head+check(head);
+  }
+  throw Error('ISBN 校验未通过，请核对号码。不确定时可留空。');
+}
+
+// While the owner is typing, a partial ISBN must never suggest an automatic match.
+export function validIsbn(value) {
+  try { return isbn13(value); } catch { return ''; }
+}
+export function isbnCopies(book,books) {
+  const isbn=validIsbn(book.isbn);
+  return isbn?books.filter(b=>(!book.id||b.id!==book.id)&&validIsbn(b.isbn)===isbn):[];
+}
+export function isbnCopyHint(book,matches) {
+  const copies=isbnCopies(book,matches);
+  if (!copies.length) return '';
+  const medium=book.medium||'paper';
+  const forms=new Set(copies.map(b=>b.medium||'paper'));
+  if (forms.has(medium)) return `该 ISBN 已有${media[medium]}，将跳过重复藏本，保留原记录。`;
+  return `该 ISBN 已有${[...forms].map(key=>media[key]).join('、')}。${media[medium]}将自动归入同一书目，阅读记录和公开范围独立保留。`;
 }

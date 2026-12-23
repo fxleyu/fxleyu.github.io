@@ -17,7 +17,8 @@ function setup(t) {
     return prepare.call(this, sql, args);
   };
   DB.batch = function(statements) {
-    batches.push(statements.length);
+    // Only count restore batches, not first-use edition schema setup.
+    if (DB.raw.prepare("SELECT 1 FROM sqlite_master WHERE name='editions'").get()) batches.push(statements.length);
     return batch.call(this, statements);
   };
   async function api(path, body, status=200) {

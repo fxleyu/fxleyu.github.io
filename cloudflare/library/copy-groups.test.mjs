@@ -13,6 +13,13 @@ test('format terms narrow catalog searches to the matching copy',()=>{
   assert.ok(bookMatches(b,[b.title],'电子书 旅行'));
   assert.ok(bookMatches(c,[c.title],'有声书'));
 });
+test('matching ISBNs group holdings before any manual association, empty ones remain independent',()=>{
+  const books=[{...a,workId:undefined},{...b,workId:undefined,isbn:a.isbn}];
+  assert.equal(groupCopies(books).size,1);
+  assert.equal(suggestedWorks(books).size,0);
+  assert.equal(groupCopies(books.map(b=>({...b,isbn:''}))).size,2);
+  assert.equal(groupNotes(books.map(b=>({bookId:b.id,kind:'note'})),new Map(books.map(b=>[b.id,b]))).length,1);
+});
 test('suggesting a match never groups books, even with identical titles and matching keys',()=>{
   assert.equal(groupCopies([a,b,c]).size,2);
   assert.equal(groupCopies([a,c]).size,2);

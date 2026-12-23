@@ -132,6 +132,26 @@ test('linked copies only reference an anchor in their own public group', async t
   }
 });
 
+test('one ISBN has one parent, children are fully validated before loading their covers', async t => {
+  const primary = { ...expanded, isbn:'9780306406157', workSlug:'test' };
+  const { isbn, ...copy } = { ...primary, medium:'ebook', slug:'other', coverUrl };
+  const entry = { ...primary, copies:[copy] };
+  const valid = mockRelease(t,[entry],()=>image(jpg));
+  const output = await staging(t);
+  assert.deepEqual((await pullLibrary(env,output)).books,[entry]);
+  assert.deepEqual(await readFile(join(output,coverUrl)),jpg);
+  valid.mock.restore();
+  for (const books of [[primary,{...copy,isbn}], [{...entry,isbn:''}], [{...entry,copies:null}],
+    [primary,{...copy,isbn:'0-306-40615-2'}],
+    ...[{isbn},{workSlug:'other'},{copies:[copy]},{slug:'test'},{private:true},{notes:[{...note,id:1}]}]
+      .map(patch=>[{...entry,copies:[{...copy,...patch}]}])]) {
+    const fetch=mockRelease(t,books);
+    await assert.rejects(pullLibrary(env), /Invalid or outdated/);
+    assert.equal(fetch.mock.callCount(),3);
+    fetch.mock.restore();
+  }
+});
+
 test('failed, redirected, mislabelled, corrupt and oversized covers block publication', async t => {
   const oversized = Buffer.alloc(2_000_001);
   jpg.copy(oversized);

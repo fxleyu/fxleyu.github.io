@@ -1,6 +1,6 @@
 import { $, all, esc, join, state, statuses, statusLabel, media, kinds, sourceNames, safeLink, day, bindTask,
   matches, notify, api, refresh, saved, formDialog, bookMatches, workKey, groupCopies, suggestedWorks,
-  candidateLookup, copyLabel, confirmCopies } from './common.js';
+  candidateLookup, copyLabel, confirmCopies, editionKey } from './common.js';
 import { editBook, openPhoto, coverPreview, addCopy } from './books.js';
 import { editNote, importNotes, libraryNotes, groupNotes, weread, backup, readingInfo, importShelf, openShelf, syncReading, retryReading, readingStatus, fillRatings, ratingHistory, ratingResult } from './reading.js';
 
@@ -162,7 +162,7 @@ function library(books) {
     if (books&&sort==='title') rows.sort((a,b)=>a.title.localeCompare(b.title,'zh-CN'));
     const groups=books?[...groupCopies(rows).values()]:groupNotes(rows,catalog);
     const linked=books?0:groups.filter(g=>g.book).length;
-    const heading=books?`共 ${groups.length} 种书 · ${rows.length} 本藏书`:`${linked?linked+' 本书 · ':''}共 ${rows.length} 条`;
+    const heading=books?`共 ${groups.length} 种书 · ${rows.length} 个藏本`:`${linked?linked+' 本书 · ':''}共 ${rows.length} 条`;
     $('#summary').textContent=heading+(data.length!==rows.length?'　/　全部 '+data.length:'');
     if (books) showBatchAction($('#summary'),rows,bookNotes);
     const box=$('#rows');
@@ -334,27 +334,29 @@ function bookCard(group,i,total,suggested,bookNotes) {
       <button class="link" data-add-note="${i}">记笔记</button>
       ${state.weread && b.source==='weread-shelf' && b.externalId
         ?`<button class="link" data-progress="${i}" aria-label="更新《${esc(b.title)}》的微信读书进度">更新进度</button>`:''}`}
-      ${b.source!=='weread'?`<button class="link" data-copies="${i}">${multi?'管理藏本':'关联藏本'}${suggested?'（有匹配）':''}</button>`:''}
+      ${b.source!=='weread'?`<button class="link" data-copies="${i}">${multi?'管理藏本':suggested?'关联藏本':'新增藏本'}${suggested?'（有匹配）':''}</button>`:''}
     </div>
     </article>`;
 }
 function manageCopies(book,works) {
   const key=workKey(book), current=works.get(key);
+  const editions=new Set(current.map(editionKey));
   const lookup=candidateLookup(state.books);
   const suggested=new Set(current.flatMap(lookup).map(workKey));
   const choices=[...works.values()].filter(group=>workKey(group[0])!==key&&group[0].source!=='weread');
   const selected=new Set();
-  const d=formDialog(current.length>1?'管理藏本':'关联藏本',`
+  const d=formDialog('管理藏本',`
+    ${editions.size<current.length?'<p class="batch-help">同一 ISBN 共用一条书目。每个藏本的进度、笔记和公开设置独立保存。</p>':''}
     ${current.map((b,i)=>`<div class="copy-record">${copyLabel(b)}${readingInfo(b)}
       <div class="actions">
         <button type="button" class="link" data-edit-copy="${i}">编辑</button>
         <button type="button" class="link" data-note-copy="${i}">记笔记</button>
         ${state.weread&&b.source==='weread-shelf'&&b.externalId?`<button type="button" class="link" data-sync-copy="${i}">更新进度</button>`:''}
-        ${current.length>1?`<button type="button" class="link" data-separate="${i}">解除关联</button>`:''}
+        ${editions.size>1?`<button type="button" class="link" data-separate="${i}">解除书目关联</button>`:''}
       </div></div>`).join('')}
     <button type="button" data-new-copy>＋ 新增其他载体</button>
-    <h3>关联馆内已有藏本</h3>
-    <p class="batch-help">按 ISBN、豆瓣条目或书名推荐。不同译本或分卷可保留为独立图书。</p>
+    <h3>关联其他书目</h3>
+    <p class="batch-help">相同 ISBN 已自动归入同一书目。其他版本可按豆瓣条目或书名查找，核对后再关联。</p>
     <input type="search" aria-label="查找已有藏本" placeholder="搜索全馆书名、作者或 ISBN">
     <div data-candidates></div>`,'核对关联',()=>{
       if (!selected.size) return false;
@@ -367,7 +369,7 @@ function manageCopies(book,works) {
   current.forEach((b,i)=>{
     $(`[data-edit-copy="${i}"]`,d).onclick=()=>choose(()=>editBook(b));
     $(`[data-note-copy="${i}"]`,d).onclick=()=>choose(()=>editNote({bookId:b.id}));
-    if (current.length>1) $(`[data-separate="${i}"]`,d).onclick=()=>choose(()=>confirmCopies([b,...current.filter(item=>item!==b)],true));
+    if (editions.size>1) $(`[data-separate="${i}"]`,d).onclick=()=>choose(()=>confirmCopies([b,...current.filter(item=>item!==b)],true));
     const sync=`[data-sync-copy="${i}"]`;
     if ($(sync,d)) bindTask(d,sync,async()=>{await importShelf([b.externalId],true); d.close();},'更新中…');
   });
@@ -616,7 +618,7 @@ async function publish(previous=false) {
     const catalog=new Map(books.map(b=>[b.slug,b]));
     const notes=noteTotals(books.flatMap(b=>b.notes||[]));
     const distinct=new Set(books.map(b=>b.workSlug||b.slug)).size;
-    const summary=`共 ${distinct} 种书、${books.length} 本藏书，${books.filter(b=>b.coverUrl).length} 本有封面，${books.filter(b=>b.review).length} 本有评价，${books.filter(b=>b.location).length} 本含藏本位置。${notes}`;
+    const summary=`共 ${distinct} 种书、${books.length} 个藏本，${books.filter(b=>b.coverUrl).length} 本有封面，${books.filter(b=>b.review).length} 本有评价，${books.filter(b=>b.location).length} 本含藏本位置。${notes}`;
     root.dataset.base=baseVersion;
     root.dataset.version=version;
     root.innerHTML=`<div class="split"><h2>${previous?'恢复前核对':'本次发布预览'}</h2><div class="actions">

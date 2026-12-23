@@ -1116,7 +1116,12 @@ test('state returns the most recent 50 rating checks without requiring a separat
   t.mock.timers.enable({apis:['Date'],now:Date.now()});
   const {api,catalog,replies}=selected(t);
   const ids=Array.from({length:51},(_,i)=>'entry-'+i);
-  replies['/shelf/sync'].books=ids.map(bookId=>({bookId,title,author,isbn}));
+  replies['/shelf/sync'].books=ids.map((bookId,i)=>{
+    // Use distinct editions: a second electronic copy of one ISBN is skipped.
+    const prefix='9780306406'+String(i).padStart(2,'0');
+    const sum=Array.from(prefix).reduce((n,digit,k)=>n+Number(digit)*(k%2?3:1),0);
+    return {bookId,title,author,isbn:prefix+((10-sum%10)%10)};
+  });
   catalog.entries=[];
   for (let i=0;i<ids.length;i+=3) {
     t.mock.timers.tick(100);

@@ -876,7 +876,7 @@ function validDetails(book) {
 }
 async function releasedCover(db, catalog, filename) {
   const path = "/library/covers/" + filename;
-  if (!catalog.books.some(b => b.coverUrl === path)) return response({error: "not found"}, 404);
+  if (!catalog.books.some(b => b.coverUrl === path || b.copies?.some(c=>c.coverUrl===path))) return response({error: "not found"}, 404);
   const row = await db.prepare("SELECT bytes FROM publication_covers WHERE path=?").bind(path).first();
   if (!row?.bytes) return response({error: "missing cover"}, 503);
   const type = {jpg:"image/jpeg", png:"image/png", webp:"image/webp"}[filename.split(".").pop()];
@@ -897,13 +897,24 @@ function validBook(book) {
 __name(validBook, "validBook");
 async function checkedCatalog(row) {
   const data = JSON.parse(row.json);
-  if (data?.version !== row.version || Object.keys(data).length !== 2 || !Array.isArray(data.books) || !data.books.every(validBook) || new Set(data.books.map((b) => b.slug)).size !== data.books.length) return null;
+  if (data?.version !== row.version || Object.keys(data).length !== 2 || !Array.isArray(data.books)) return null;
   // A group can only name a public member of itself. No private identifiers.
-  const groups=new Map(), anchors=new Set();
-  for (const book of data.books) {
-    if (!Object.hasOwn(book,"workSlug")) continue;
-    if (book.slug===book.workSlug) anchors.add(book.slug);
-    groups.set(book.workSlug,(groups.get(book.workSlug)||0)+1);
+  const groups=new Map(), anchors=new Set(), slugs=new Set(), isbns=new Set();
+  for (const entry of data.books) {
+    if (!entry || typeof entry!=="object") return null;
+    const {copies,...primary}=entry;
+    // Writers canonicalize every non-empty ISBN before it reaches a release.
+    if (!validBook(primary) || (primary.isbn && (!/^97[89]\d{10}$/.test(primary.isbn) || isbns.has(primary.isbn)))) return null;
+    if (primary.isbn) isbns.add(primary.isbn);
+    if (copies!==undefined && (!primary.isbn || !primary.workSlug || !Array.isArray(copies) || !copies.length ||
+      copies.some(c=>!c || Object.hasOwn(c,"isbn") || c.workSlug!==primary.workSlug))) return null;
+    for (const book of [primary,...(copies||[]).map(c=>({...c,isbn:primary.isbn}))]) {
+      if ((book!==primary && !validBook(book)) || slugs.has(book.slug)) return null;
+      slugs.add(book.slug);
+      if (!Object.hasOwn(book,"workSlug")) continue;
+      if (book.slug===book.workSlug) anchors.add(book.slug);
+      groups.set(book.workSlug,(groups.get(book.workSlug)||0)+1);
+    }
   }
   for (const [slug,size] of groups) if (size<2 || !anchors.has(slug)) return null;
   const bytes = new TextEncoder().encode(JSON.stringify(data.books));

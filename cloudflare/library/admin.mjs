@@ -632,7 +632,7 @@ function asBook(data, old = null, restore = false) {
   if (linked && !shelfId.test(externalId)) fail("无效的微信读书书目标识。");
   const id2 = old?.id || cleanId(restore ? data.id : "");
   const slug = old?.slug || (restore && data.slug ? cleanId(data.slug) : "b-" + id2);
-  const title = optional(data.title, 400), isbn = normalizeISBN(data.isbn);
+  const title = optional(data.title, 400), isbn = normalizeISBN(data.isbn ?? old?.isbn);
   if (!title) fail("\u8BF7\u586B\u5199\u4E66\u540D\u3002");
   if (data.isbn && !isbn) fail("ISBN \u6821\u9A8C\u672A\u901A\u8FC7\uFF0C\u8BF7\u6838\u5BF9\u6216\u7559\u7A7A\u3002");
   const doubanUrl = doubanSubject(data.doubanUrl);
@@ -652,7 +652,7 @@ function asBook(data, old = null, restore = false) {
     id: id2,
     slug,
     // Only the explicit grouping operation can change a saved association.
-    ...(old?.workId ? {workId:old.workId} : {}),
+    ...(old?.workId && (!old.isbn || old.isbn === isbn) ? {workId:old.workId} : {}),
     title,
     author: optional(data.author, 500),
     publisher: optional(data.publisher),
@@ -672,7 +672,7 @@ function asBook(data, old = null, restore = false) {
     location: optional(data.location),
     public: data.public === true,
     source: origin,
-    medium: choice(data.medium, ["paper", "ebook", "audio"]),
+    medium: choice(data.medium ?? old?.medium, ["paper", "ebook", "audio"]),
     externalId,
     ...(linked ? readingFields(data, old, restore) : {}),
     createdAt: old?.createdAt || restore && optional(data.createdAt, 40) || (new Date()).toISOString(),
@@ -714,16 +714,72 @@ function bookKey(b) {
   return JSON.stringify([b.title, b.author, b.publisher, b.publishedDate, medium]).normalize("NFKC").toLowerCase().replace(/\s/g, "");
 }
 __name(bookKey, "bookKey");
-function editionKeys(b) {
-  const keys = [bookKey(b)];
-  if (b.source !== "weread-shelf" && b.isbn && b.doubanUrl)
-    keys.push((b.medium || "paper") + ":" + b.doubanUrl);
-  return keys;
+// Every writer still works with a hydrated copy. The write triggers replace
+// its normalized ISBN by an edition reference within the same SQL statement.
+// This also covers WeRead imports, rating refreshes and batched restores.
+const editionSchema = [
+  `CREATE TABLE IF NOT EXISTS editions (
+    id INTEGER PRIMARY KEY,
+    isbn TEXT NOT NULL UNIQUE CHECK(length(isbn)=13 AND isbn NOT GLOB '*[^0-9]*' AND substr(isbn,1,3) IN ('978','979'))
+  )`,
+  "CREATE INDEX IF NOT EXISTS books_by_edition ON books(json_extract(payload,'$.editionId'))",
+  // This check runs in the same write as the copy. Concurrent manual/WeRead
+  // requests cannot both claim the same medium even with different IDs.
+  ...["INSERT","UPDATE OF payload"].map((event,i)=>`CREATE TRIGGER IF NOT EXISTS unique_medium_${i} BEFORE ${event} ON books
+    WHEN coalesce(json_extract(NEW.payload,'$.isbn'),'')<>''
+      ${i ? "AND coalesce(json_extract(OLD.payload,'$.isbn'),'')=''" : ""}
+      AND EXISTS (
+        SELECT 1 FROM editions e JOIN books b ON json_extract(b.payload,'$.editionId')=e.id
+        WHERE e.isbn=json_extract(NEW.payload,'$.isbn') AND b.id<>NEW.id
+          AND coalesce(json_extract(b.payload,'$.medium'),'paper')=coalesce(json_extract(NEW.payload,'$.medium'),'paper')
+          ${i ? "AND (json_extract(OLD.payload,'$.editionId') IS NOT e.id OR json_extract(OLD.payload,'$.medium') IS NOT json_extract(NEW.payload,'$.medium'))" : ""}
+      )
+    BEGIN SELECT RAISE(IGNORE); END`),
+  ...["INSERT","UPDATE OF payload"].map((event,i)=>`CREATE TRIGGER IF NOT EXISTS book_edition_${i} AFTER ${event} ON books
+    WHEN coalesce(json_extract(NEW.payload,'$.isbn'),'')<>''
+    BEGIN
+      INSERT INTO editions(isbn) VALUES(json_extract(NEW.payload,'$.isbn')) ON CONFLICT(isbn) DO NOTHING;
+      UPDATE books SET
+        identity=CASE WHEN json_extract(NEW.payload,'$.source')='weread-shelf' THEN NEW.identity ELSE 'copy:'||NEW.id END,
+        payload=json_set(json_remove(NEW.payload,'$.isbn'),'$.editionId',
+          (SELECT id FROM editions WHERE isbn=json_extract(NEW.payload,'$.isbn')))
+      WHERE id=NEW.id;
+    END`),
+  // An older Worker sees no ISBN and would overwrite references with blanks.
+  // Only an explicit correction from this version supplies the null marker.
+  `CREATE TRIGGER IF NOT EXISTS protect_book_edition BEFORE UPDATE OF payload ON books
+    WHEN json_extract(OLD.payload,'$.editionId') IS NOT NULL AND json_type(NEW.payload,'$.editionId') IS NULL
+      AND coalesce(json_extract(NEW.payload,'$.isbn'),'')=''
+    BEGIN SELECT RAISE(ABORT,'missing edition reference'); END`
+];
+async function ensureEditions(db) {
+  if (await db.prepare("SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='protect_book_edition'").first()) return;
+  // An upgrade must never delete or renumber a copy. Normalize legacy ISBN-10
+  // in JS with the same checksum rules as entry, keeping all old note links.
+  const {results} = await db.prepare(`SELECT DISTINCT json_extract(payload,'$.isbn') AS isbn
+    FROM books WHERE coalesce(json_extract(payload,'$.isbn'),'')<>''`).all();
+  const legacy = results.map(({isbn})=>{
+    const normalized = normalizeISBN(isbn);
+    if (!normalized) fail("旧藏本中有无法校验的 ISBN，升级已停止，原数据未改动。",409);
+    return [isbn,normalized];
+  });
+  const statements = editionSchema.map(sql=>db.prepare(sql));
+  if (legacy.length) statements.push(db.prepare(`UPDATE books AS b SET payload=json_set(b.payload,'$.isbn',json_extract(j.value,'$[1]'))
+    FROM json_each(?) AS j WHERE json_extract(b.payload,'$.isbn')=json_extract(j.value,'$[0]')`).bind(JSON.stringify(legacy)));
+  await db.batch(statements);
+}
+const readCopies = `SELECT b.payload,e.isbn FROM books b LEFT JOIN editions e ON e.id=json_extract(b.payload,'$.editionId')`;
+function hydrateCopy({payload,isbn}) {
+  const item=JSON.parse(payload);
+  if (item.editionId != null && !isbn) fail("藏本引用的书目不存在，请核对备份。",409);
+  delete item.editionId;
+  item.isbn=isbn || item.isbn || "";
+  return item;
 }
 var noteKey = __name((n) => hash(JSON.stringify([n.bookId, n.kind, n.chapter, n.content, n.quote])), "noteKey");
 async function records(db, table) {
-  const { results } = await db.prepare("SELECT payload FROM " + table + " ORDER BY rowid").all();
-  return results.map((row) => JSON.parse(row.payload));
+  if (table === "books") return (await db.prepare(readCopies+" ORDER BY b.rowid").all()).results.map(hydrateCopy);
+  return (await db.prepare("SELECT payload FROM notes ORDER BY rowid").all()).results.map(row=>JSON.parse(row.payload));
 }
 __name(records, "records");
 // Each statement binds a single array of [identity, record] pairs. Size it in
@@ -789,14 +845,19 @@ async function insert(db, books, notes2, restore = false, {preview=false, full=f
   const bookRows = insertGroups(db, statements, `INSERT INTO books(id,slug,identity,payload)
     SELECT json_extract(value,'$[1].id'), json_extract(value,'$[1].slug'),
            json_extract(value,'$[0]'), json_extract(value,'$[1]')
-    FROM json_each(?)`);
+    FROM json_each(?) RETURNING id`);
   const noteRows = insertGroups(db, statements, `INSERT INTO notes(id,identity,book_id,payload)
     SELECT json_extract(value,'$[1].id'), json_extract(value,'$[0]'),
            nullif(json_extract(value,'$[1].bookId'),''), json_extract(value,'$[1]')
-    FROM json_each(?) WHERE 1 ON CONFLICT DO NOTHING`);
-  const keys = b => ["id:" + b.id, "slug:" + b.slug, ...editionKeys(b).map(k=>"key:"+k)];
+    FROM json_each(?) WHERE 1 ON CONFLICT DO NOTHING RETURNING id`);
+  const keys = b => ["id:" + b.id, "slug:" + b.slug, "key:"+bookKey(b),
+    ...(b.isbn ? ["format:"+b.medium+":"+b.isbn] : [])];
+  const knownSubjects = new Map();
   const additions = [], restoredGroups = new Map();
-  const remember = __name((b) => keys(b).forEach((k) => used.set(k, b.id)), "remember");
+  const remember = b => {
+    keys(b).forEach(k=>used.set(k,b.id));
+    if (b.source!=="weread-shelf" && b.doubanUrl) knownSubjects.set(b.medium+":"+b.doubanUrl,b.id);
+  };
   existing.forEach(remember);
   for (const entry of books) {
     const b = asBook(entry, null, restore);
@@ -805,6 +866,12 @@ async function insert(db, books, notes2, restore = false, {preview=false, full=f
         !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(entry.workId)))
       fail("备份中的藏本关联标识无效。");
     const hits = new Set(keys(b).map((key2) => used.get(key2)).filter(Boolean));
+    // An ISBN outranks Douban. A fallback subject only identifies an edition
+    // if at least one side lacks the ISBN.
+    if (b.source!=="weread-shelf" && b.doubanUrl) {
+      const match=knownSubjects.get(b.medium+":"+b.doubanUrl);
+      if (match && (!b.isbn || !byId.get(match).isbn)) hits.add(match);
+    }
     if (hits.size > 1) fail("\u4E66\u76EE\u6807\u8BC6\u4E0E\u591A\u4E2A\u7248\u672C\u51B2\u7A81\uFF0C\u672A\u5BFC\u5165\u3002", 409);
     const target = [...hits][0] || b.id;
     if (restore && entry.id) {
@@ -865,7 +932,9 @@ async function insert(db, books, notes2, restore = false, {preview=false, full=f
   if (preview) return plan;
   // The whole merge must commit together, including links to newly added books.
   const result = statements.length ? await db.batch(statements) : [];
-  const added = result.reduce((sum, r) => sum + r.meta.changes, 0);
+  // D1 counts the edition trigger's writes in meta.changes. Only rows of
+  // the actual INSERT count as new copies or notes.
+  const added = result.reduce((sum, r) => sum + (r.results?.length ?? r.meta.changes), 0);
   return { added, skipped: books.length + notes2.length - added,
     ...(includeId && books.length === 1 && added === 1 ? {id:additions[0].id} : {}) };
 }
@@ -888,6 +957,30 @@ async function includeBooks(db, body) {
   const added = result.meta.changes;
   return {added, skipped:ids.length-added};
 }
+// ISBN defines a single edition. A confirmed work can span multiple editions,
+// and an old library can contain work links on just one of its copies.
+const editionKey = b => b.isbn ? 'isbn:'+b.isbn : 'copy:'+b.id;
+function workGroups(books) {
+  const parent = new Map();
+  function root(key) {
+    let current=key;
+    while (parent.has(current)) current=parent.get(current);
+    if (current!==key) parent.set(key,current);
+    return current;
+  }
+  for (const b of books) {
+    if (!b.workId) continue;
+    const edition=root(editionKey(b)), work=root('work:'+b.workId);
+    if (edition!==work) parent.set(edition,work);
+  }
+  const groups = new Map();
+  for (const b of books) {
+    const key=root(editionKey(b));
+    if (!groups.has(key)) groups.set(key,[]);
+    groups.get(key).push(b);
+  }
+  return [...groups.values()];
+}
 async function groupBooks(db, body, unlink) {
   const {ids, versions} = body || {};
   if (!Array.isArray(ids) || ids.length < 2 || ids.length > 5000 || new Set(ids).size !== ids.length ||
@@ -895,61 +988,76 @@ async function groupBooks(db, body, unlink) {
       !Array.isArray(versions) || versions.length !== ids.length || Object.keys(body).length !== 2 ||
       versions.some(v => typeof v !== "string" || v.length > 40))
     fail("请选择至少两个不同的藏本，并核对全部关联藏本。");
+  const conflict="藏本或关联关系已变化，请刷新后重新选择完整的藏本组。";
+  const {results:rows}=await db.prepare(`SELECT b.id,e.isbn,json_extract(b.payload,'$.workId') AS workId
+    FROM books b LEFT JOIN editions e ON e.id=json_extract(b.payload,'$.editionId')
+    WHERE b.id IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(ids)).all();
+  if (rows.length!==ids.length) fail(conflict,409);
+  if (new Set(rows.map(editionKey)).size===1) fail("同一 ISBN 的藏本属于同一书目，不能拆分或重复关联。",409);
+  if (unlink !== (workGroups(rows).length===1)) fail(conflict,409);
   const stamp = new Date();
   const used = new Set(versions);
   while (used.has(stamp.toISOString())) stamp.setTime(stamp.getTime()+1);
-  const members = ids.map((id,i)=>[id,versions[i]]);
-  // Materialize the complete selection and its preconditions before changing
-  // any row. A stale tab, a missing member or a partial group updates no rows.
+  const first=editionKey(rows.find(b=>b.id===ids[0]));
+  const rest=rows.filter(b=>editionKey(b)!==first);
+  const detachAll=unlink && new Set(rest.map(editionKey)).size===1;
+  const keepId=unlink && rest.find(b=>b.workId)?.workId || crypto.randomUUID();
+  const keep=new Set(rest.map(b=>b.id));
+  const members=ids.map((id,i)=>[id,versions[i],!unlink||(!detachAll&&keep.has(id))?keepId:null]);
+  // Verify completeness under both relationships at write time. In particular,
+  // a concurrent import of the same ISBN must invalidate a pending selection.
   const result = await db.prepare(`WITH selected AS MATERIALIZED (
-      SELECT b.id, json_extract(b.payload,'$.workId') AS work
+      SELECT b.id, json_extract(b.payload,'$.workId') AS work, json_extract(b.payload,'$.editionId') AS edition,
+        json_extract(j.value,'$[2]') AS nextWork
       FROM json_each(?) AS j JOIN books AS b ON b.id=json_extract(j.value,'$[0]')
       WHERE coalesce(json_extract(b.payload,'$.updatedAt'),'')=json_extract(j.value,'$[1]')
         AND json_extract(b.payload,'$.source') IS NOT 'weread'
     ), eligible AS MATERIALIZED (
-      SELECT count(*)=? AND (count(work)=count(*) AND count(DISTINCT work)=1)=?
-        AND NOT EXISTS (
-          SELECT 1 FROM books WHERE json_extract(payload,'$.workId') IN (SELECT work FROM selected)
-            AND id NOT IN (SELECT id FROM selected)
-        ) AS ok FROM selected
+      SELECT count(*)=? AND NOT EXISTS (
+        SELECT 1 FROM books WHERE id NOT IN (SELECT id FROM selected)
+          AND (json_extract(payload,'$.workId') IN (SELECT work FROM selected)
+            OR json_extract(payload,'$.editionId') IN (SELECT edition FROM selected))
+      ) AS ok FROM selected
     )
     UPDATE books SET payload=json_set(
-      CASE WHEN ?=0 THEN json_set(payload,'$.workId',?)
-           WHEN ?=2 OR id=? THEN json_remove(payload,'$.workId')
-           ELSE payload END,
-      '$.updatedAt',?)
-    WHERE id IN (SELECT id FROM selected) AND (SELECT ok FROM eligible)`)
-    .bind(JSON.stringify(members),ids.length,Number(unlink),
-      Number(unlink),crypto.randomUUID(),ids.length,ids[0],stamp.toISOString()).run();
-  if (result.meta.changes !== ids.length) fail("藏本或关联关系已变化，请刷新后重新选择完整的藏本组。",409);
+      CASE WHEN selected.nextWork IS NULL THEN json_remove(books.payload,'$.workId')
+        ELSE json_set(books.payload,'$.workId',selected.nextWork) END,'$.updatedAt',?)
+    FROM selected WHERE books.id=selected.id AND (SELECT ok FROM eligible)`)
+    .bind(JSON.stringify(members),ids.length,stamp.toISOString()).run();
+  if (result.meta.changes !== ids.length) fail(conflict,409);
   return {ok:true};
 }
 async function change(db, table, id2, body, method) {
-  const prev = await db.prepare("SELECT payload FROM " + table + " WHERE id=?").bind(id2).first();
+  const prev = await db.prepare(table==="books" ? readCopies+" WHERE b.id=?" : "SELECT payload FROM notes WHERE id=?").bind(id2).first();
   if (!prev) fail("\u8BB0\u5F55\u4E0D\u5B58\u5728\u3002", 404);
-  const old = JSON.parse(prev.payload);
+  const old = table==="books" ? hydrateCopy(prev) : JSON.parse(prev.payload);
   let update;
   if (method === "DELETE") update = db.prepare("DELETE FROM " + table + " WHERE id=? AND payload=?").bind(id2, prev.payload);
   else {
     if (body.updatedAt && old.updatedAt !== body.updatedAt) fail("\u8BB0\u5F55\u5DF2\u53D8\u5316\uFF0C\u8BF7\u5237\u65B0\u91CD\u8BD5\u3002", 409);
     if (table === "books") {
       const b = asBook(body, old);
+      if (old.isbn && !b.isbn) b.editionId=null;
       // A legacy identity may lack the medium, or only index the ISBN. Check
       // both identifiers in the same statement when changing the edition.
-      const check = b.source !== "weread-shelf" && (b.isbn || b.doubanUrl) &&
+      const check = (b.isbn || b.doubanUrl) &&
         (old.isbn !== b.isbn || old.doubanUrl !== b.doubanUrl || old.medium !== b.medium);
       const overlap = ` AND NOT EXISTS (
-        SELECT 1 FROM books AS other WHERE other.id<>? AND json_extract(other.payload,'$.source') IS NOT 'weread-shelf'
+        SELECT 1 FROM books AS other LEFT JOIN editions e ON e.id=json_extract(other.payload,'$.editionId') WHERE other.id<>?
           AND coalesce(json_extract(other.payload,'$.medium'),'paper')=?
-          AND (json_extract(other.payload,'$.isbn')=? OR json_extract(other.payload,'$.doubanUrl')=?))`;
+          AND (e.isbn=? OR ((e.id IS NULL OR ? IS NULL) AND json_extract(other.payload,'$.doubanUrl')=?)))`;
       update = db.prepare("UPDATE books SET identity=?,payload=? WHERE id=? AND payload=?" + (check ? overlap : ""))
-        .bind(bookKey(b), JSON.stringify(b), id2, prev.payload, ...(check ? [id2,b.medium,b.isbn||null,b.doubanUrl||null] : []));
+        .bind(bookKey(b), JSON.stringify(b), id2, prev.payload, ...(check ? [id2,b.medium,b.isbn||null,b.isbn||null,b.doubanUrl||null] : []));
     } else {
       const n = asNote(body, old, false, new Map());
       update = db.prepare("UPDATE notes SET identity=?,book_id=?,payload=? WHERE id=? AND payload=?").bind(await noteKey(n), n.bookId || null, JSON.stringify(n), id2, prev.payload);
     }
   }
-  if (!(await update.run()).meta.changes) fail("\u8BB0\u5F55\u5DF2\u53D8\u5316\uFF0C\u8BF7\u5237\u65B0\u91CD\u8BD5\u3002", 409);
+  const result = table==="books" && old.isbn ? (await db.batch([update,
+    db.prepare(`DELETE FROM editions WHERE isbn=? AND NOT EXISTS
+      (SELECT 1 FROM books WHERE json_extract(payload,'$.editionId')=editions.id)`).bind(old.isbn)
+  ]))[0] : await update.run();
+  if (!result.meta.changes) fail("记录已变化，或此载体已在馆内。请刷新后核对。",409);
   return { ok: true };
 }
 __name(change, "change");
@@ -1011,7 +1119,9 @@ function coverStatements(db, version, pending) {
   // served unless the active release still references them.
   statements.push(db.prepare(`DELETE FROM publication_covers WHERE path NOT IN (
     SELECT json_extract(b.value,'$.coverUrl') FROM publication p, json_each(p.json,'$.books') b
+    UNION SELECT json_extract(c.value,'$.coverUrl') FROM publication p, json_each(p.json,'$.books') b, json_each(b.value,'$.copies') c
     UNION SELECT json_extract(b.value,'$.coverUrl') FROM previous_publication p, json_each(p.json,'$.books') b
+    UNION SELECT json_extract(c.value,'$.coverUrl') FROM previous_publication p, json_each(p.json,'$.books') b, json_each(b.value,'$.copies') c
   ) AND EXISTS (SELECT 1 FROM publication WHERE id=1 AND version=?)`).bind(version));
   return statements;
 }
@@ -1054,10 +1164,31 @@ function publishedReading(book) {
   }
   return result;
 }
+// Keep a single catalog entry per ISBN. Each additional holding has its own
+// public fields and slug, and inherits only the ISBN of the first visible copy.
+function packEditions(copies) {
+  const editions=new Map(), records=[];
+  for (const copy of copies) {
+    const existing=copy.isbn && editions.get(copy.isbn);
+    if (!existing) {
+      const record={...copy};
+      records.push(record);
+      if (record.isbn) editions.set(record.isbn,record);
+    } else {
+      if (!existing.workSlug || existing.workSlug!==copy.workSlug) fail("同一 ISBN 的藏本关联不一致，请刷新后核对。",409);
+      const {isbn,...extra}=copy;
+      (existing.copies??=[]).push(extra);
+    }
+  }
+  return records;
+}
+function releaseCopies(records) {
+  return records.flatMap(({copies,...first})=>[first,...(copies||[]).map(copy=>({...copy,isbn:first.isbn}))]);
+}
 async function snapshot(rows, notes, db, pending) {
   const selected = rows.filter(b => b.public === true && b.source !== "weread");
   const covers = await resolveCovers(selected, db, pending);
-  const books = publicBooks(selected,notes,covers);
+  const books = packEditions(publicBooks(selected,notes,covers));
   const value = JSON.stringify(books);
   if (new TextEncoder().encode(value).length > 1800000) {
     const sizes = books.map(b=>({title:b.title,bytes:new TextEncoder().encode(JSON.stringify(b)).length}));
@@ -1069,13 +1200,11 @@ async function snapshot(rows, notes, db, pending) {
 function publicBooks(selected, notes, covers) {
   // Use only public slugs. Withdrawing a copy cannot leave behind its private
   // ID, slug or even the existence of a group with only one visible member.
-  const groups = new Map();
-  for (const {workId,slug} of selected) {
-    if (!workId) continue;
-    const group = groups.get(workId) || {count:0,slug};
-    group.count++;
-    if (slug < group.slug) group.slug = slug;
-    groups.set(workId,group);
+  const primary = new Map();
+  for (const copies of workGroups(selected)) {
+    if (copies.length<2) continue;
+    const slug=copies.map(b=>b.slug).sort()[0];
+    for (const b of copies) primary.set(b.slug,slug);
   }
   const linked = new Map();
   for (const n of notes) {
@@ -1092,7 +1221,7 @@ function publicBooks(selected, notes, covers) {
     doubanUrl: b.doubanUrl, doubanRating: b.doubanRating, ratingUpdatedAt: b.ratingUpdatedAt,
     review: publishedReview(b), articleUrl: b.articleUrl, medium: b.medium || "paper", location: b.location || "",
     notes: [...(linked.get(b.id) || []), ...publishedReading(b)],
-    ...(groups.get(b.workId)?.count > 1 ? {workSlug:groups.get(b.workId).slug} : {})
+    ...(primary.has(b.slug) ? {workSlug:primary.get(b.slug)} : {})
   }));
 }
 
@@ -1104,14 +1233,14 @@ async function publicationStatus(env) {
     records(env.DB,"books"),records(env.DB,"notes")
   ]);
   const version = current?.version || "";
-  const submitted = current ? JSON.parse(current.json).books : [];
+  const submitted = current ? releaseCopies(JSON.parse(current.json).books) : [];
   let live = liveVersion && liveVersion === version ? submitted : null;
   if (liveVersion && !live) {
     const previous = await env.PUBLIC_DB.prepare("SELECT json FROM previous_publication WHERE id=1 AND version=?").bind(liveVersion).first();
-    if (previous) live = JSON.parse(previous.json).books;
+    if (previous) live = releaseCopies(JSON.parse(previous.json).books);
   }
   const selected = rows.filter(b=>b.public === true && b.source !== "weread");
-  const draft = publicBooks(selected, notes, await resolveCovers(selected,env.PUBLIC_DB,null));
+  const draft = releaseCopies(packEditions(publicBooks(selected, notes, await resolveCovers(selected,env.PUBLIC_DB,null))));
   const submittedBySlug = new Map(submitted.map(b=>[b.slug,JSON.stringify(b)]));
   const changed = draft.filter(b=>submittedBySlug.get(b.slug)!==JSON.stringify(b)).map(b=>b.slug);
   return {version, liveVersion, submitted:[...submittedBySlug.keys()], live:live?.map(b=>b.slug) ?? null, changed};
@@ -1142,12 +1271,13 @@ async function release(env, body, rollback = false) {
       fail("\u4E0A\u4E2A\u7248\u672C\u6821\u9A8C\u5931\u8D25\uFF0C\u5DF2\u505C\u6B62\u6062\u590D\u3002", 409);
   } else next = await snapshot(rows, await records(env.DB, "notes"), env.PUBLIC_DB, pending);
   const sourcePrivate = new Set(rows.filter(b=>b.wereadSync?.sourcePrivate).map(b=>b.slug));
-  const conflicts = next.books.filter(b=>sourcePrivate.has(b.slug)).map(b=>b.slug);
+  const copies=releaseCopies(next.books);
+  const conflicts = copies.filter(b=>sourcePrivate.has(b.slug)).map(b=>b.slug);
   if (!body) {
-    const before = new Map((current ? JSON.parse(current.json).books : []).map(b=>[b.slug,b]));
+    const before = new Map((current ? releaseCopies(JSON.parse(current.json).books) : []).map(b=>[b.slug,b]));
     const changes = [];
     const diff = {added:0,changed:0,removed:0};
-    for (const b of next.books) {
+    for (const b of copies) {
       const old = before.get(b.slug);
       before.delete(b.slug);
       if (!old) {
@@ -1162,7 +1292,7 @@ async function release(env, body, rollback = false) {
       }
     }
     for (const old of before.values()) { diff.removed++; changes.push({kind:"removed",slug:old.slug,old}); }
-    return { ...next, baseVersion:current?.version || "", diff, changes, conflicts,
+    return { ...next, books:copies, baseVersion:current?.version || "", diff, changes, conflicts,
       bytes:new TextEncoder().encode(JSON.stringify(next.books)).length };
   }
   if (conflicts.length && JSON.stringify(body.confirmPrivate) !== JSON.stringify(conflicts))
@@ -1175,7 +1305,7 @@ async function release(env, body, rollback = false) {
   if (!r.meta.changes) fail("\u5DF2\u6709\u65B0\u7248\u672C\uFF0C\u8BF7\u91CD\u65B0\u9884\u89C8\u3002", 409);
   const build = next.version !== current?.version && env.GITHUB_DISPATCH_TOKEN
     ? await requestBuild(env.GITHUB_DISPATCH_TOKEN) : null;
-  return {version:next.version, count:next.books.length, ...(build ? {build} : {})};
+  return {version:next.version, count:copies.length, ...(build ? {build} : {})};
 }
 __name(release, "release");
 
@@ -2459,11 +2589,11 @@ async function storedChecks(db) {
 }
 
 async function selectedShelf(db, ids) {
-  const {results} = await db.prepare("SELECT payload FROM books WHERE identity IN (SELECT 'weread:' || value FROM json_each(?)) AND json_extract(payload,'$.source')='weread-shelf'")
+  const {results} = await db.prepare(readCopies+" WHERE b.identity IN (SELECT 'weread:' || value FROM json_each(?)) AND json_extract(b.payload,'$.source')='weread-shelf'")
     .bind(JSON.stringify(ids)).all();
-  return new Map(results.map(({payload}) => {
-    const item = JSON.parse(payload);
-    return [item.externalId, {item, payload}];
+  return new Map(results.map(row => {
+    const item = hydrateCopy(row);
+    return [item.externalId, {item, payload:row.payload}];
   }));
 }
 
@@ -2473,11 +2603,11 @@ async function fillRatings(db, ids, library = false) {
     fail("请每批选择 1 至 3 本已入库的书。");
   const current = library ? new Map() : await selectedShelf(db, ids);
   if (library) {
-    const {results} = await db.prepare("SELECT payload FROM books WHERE id IN (SELECT value FROM json_each(?))")
+    const {results} = await db.prepare(readCopies+" WHERE b.id IN (SELECT value FROM json_each(?))")
       .bind(JSON.stringify(ids)).all();
-    for (const {payload} of results) {
-      const item = JSON.parse(payload);
-      if (item.source !== "weread") current.set(item.id, {item,payload});
+    for (const row of results) {
+      const item = hydrateCopy(row);
+      if (item.source !== "weread") current.set(item.id, {item,payload:row.payload});
     }
   }
   const notices = new Set(), conflicts = new Set(), catalog = shelfCatalog(notices);
@@ -2823,7 +2953,7 @@ async function importShelf(env, {ids, updateOnly = false, enrich = !updateOnly,
   results.forEach((result, i) => {
     if (!result.meta.changes) {
       conflicts.add(changes[i].id);
-      notices.add("部分记录已发生变化，请刷新后核对。");
+      notices.add("部分藏本已变化，或相同 ISBN 和载体已在馆内，已跳过。请刷新后核对。");
       return;
     }
     if (changes[i].skipped) return;
@@ -2966,6 +3096,8 @@ async function handle(req, env) {
     if (path === "/" && method === "GET") return new Response(loginPage, { headers: { "Content-Type": "text/html; charset=utf-8" } });
     return denied();
   }
+  if (/^\/api\/(?:books|notes|state|export|restore|publication-status|preview|previous|releases|rollback|ratings|lookup|enrich|weread\/(?:ratings|import))(?:\/|$)/.test(path))
+    await ensureEditions(env.DB);
   if (method === "GET") {
     if (path === "/api/cover") return coverResponse(req);
     if (path === "/api/publication-status") return json(await publicationStatus(env));
@@ -2990,6 +3122,10 @@ async function handle(req, env) {
         const payload = { ...(full ? {format:2} : {}), books:backupBooks, notes:notes2 };
         return json({format:1, createdAt:new Date().toISOString(), ...payload,
           checksum:await hash(JSON.stringify(payload))});
+      }
+      for (const copies of workGroups(books)) {
+        const workId=copies.find(b=>b.workId)?.workId;
+        if (workId) for (const b of copies) b.workId=workId;
       }
       const enabled = Boolean(env.WEREAD_API_KEY) && env.WEREAD_ENABLED === "true";
       const [current, liveVersion, wereadStats, ratingChecks] = await Promise.all([

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import admin from './admin.mjs';
 import {actor, database, hash, site} from './test-support.mjs';
@@ -7,6 +8,7 @@ const isbn = '9780306406157', doubanUrl = 'https://book.douban.com/subject/123/'
 const paper = {id:'a',slug:'print',medium:'paper',title:'同名书',isbn,doubanUrl,public:true,location:'书架 A'};
 const digital = {id:'b',slug:'digital',medium:'ebook',title:'同名书',isbn,doubanUrl,public:true};
 const audio = {id:'c',slug:'audio',medium:'audio',title:'同名书',isbn,doubanUrl,public:false};
+const editions = [paper,{...digital,isbn:'9787121347962'},{...audio,isbn:'9787229166922'}];
 const selection = rows => ({ids:rows.map(b=>b.id),versions:rows.map(b=>b.updatedAt)});
 
 function setup(t) {
@@ -71,7 +73,7 @@ test('associations are authenticated, CSRF protected and require distinct select
 
 test('linking and unlinking touch the entire confirmed set atomically and preserve independent records',async t=>{
   const {api,DB,seed,books}=setup(t);
-  const rows=await seed([paper,digital,audio,{id:'d',title:'其他版本'}]);
+  const rows=await seed([...editions,{id:'d',title:'其他版本'}]);
   const before=selection(rows.slice(0,2));
   assert.deepEqual(await api('books/link',before),{ok:true});
   await api('books/unlink',before,409);
@@ -109,7 +111,7 @@ test('linking and unlinking touch the entire confirmed set atomically and preser
 test('only public peers form a public work, preserving note links, releases and withdrawal privacy',async t=>{
   const {api,seed,books}=setup(t);
   const notes=[paper,digital,audio].map(b=>({bookId:b.id,content:'笔记 '+b.slug}));
-  const rows=await seed([paper,digital,audio],notes);
+  const rows=await seed(editions,notes);
   const first=await api('preview');
   assert.ok(first.books.every(b=>!b.workSlug));
   await api('releases',{version:first.version});
@@ -138,7 +140,7 @@ test('only public peers form a public work, preserving note links, releases and 
 
 test('both backup formats restore groups and notes without linking into existing works',async t=>{
   const source=setup(t);
-  const initial=await source.seed([paper,digital,audio],[{bookId:'b',content:'电子版笔记'}]);
+  const initial=await source.seed(editions,[{bookId:'b',content:'电子版笔记'}]);
   await source.api('books/link',selection(initial));
   for(const path of ['export','export?full=1']) {
     const backup=await source.api(path);
@@ -167,7 +169,7 @@ test('both backup formats restore groups and notes without linking into existing
 
 test('WeRead progress sync keeps an explicitly linked electronic copy separate from the paper copy',async t=>{
   const {api,seed,books,env}=setup(t);
-  const initial=await seed([paper,{...digital,source:'weread-shelf',externalId:'remote'}]);
+  const initial=await seed([paper,{...editions[1],source:'weread-shelf',externalId:'remote'}]);
   await api('books/link',selection(initial));
   const linked=await books();
   env.WEREAD_ENABLED='true';
@@ -185,4 +187,150 @@ test('WeRead progress sync keeps an explicitly linked electronic copy separate f
   assert.equal(after[1].workId,linked[0].workId);
   assert.equal(after[1].readingStats.progress,42);
   assert.equal(after[1].status,'reading');
+});
+
+const editionRows=db=>db.raw.prepare("SELECT id,isbn FROM editions ORDER BY id").all();
+const storedCopies=db=>db.raw.prepare("SELECT identity,payload FROM books ORDER BY rowid").all();
+
+test('one normalized ISBN has one stored edition, distinct copy IDs and independently removable holdings',async t=>{
+  const {api,DB,books}=setup(t);
+  const request={includeId:true,books:[{...paper,isbn:'0-306-40615-2'}]};
+  const first=await api('books',request);
+  assert.equal(first.added,1);
+  assert.equal(first.skipped,0);
+  assert.ok(first.id);
+  const [stored]=editionRows(DB);
+  assert.equal(stored.isbn,isbn);
+  assert.deepEqual(await api('books',{books:[paper,digital,audio]}),{added:2,skipped:1});
+  assert.deepEqual(editionRows(DB),[stored]);
+  const rows=await books();
+  assert.equal(rows.length,3);
+  assert.equal(rows[0].id,first.id);
+  assert.ok(rows.every(b=>b.isbn===isbn&&!('editionId' in b)));
+  for (const row of storedCopies(DB)) {
+    assert.doesNotMatch(JSON.stringify(row),new RegExp(isbn));
+    const copy=JSON.parse(row.payload);
+    assert.ok(!('isbn' in copy));
+    assert.equal(copy.editionId,stored.id);
+  }
+  const visible=(await api('preview')).books;
+  assert.equal(visible.length,2);
+  assert.ok(visible.every(b=>b.workSlug===visible.map(b=>b.slug).sort()[0]));
+  assert.doesNotMatch(JSON.stringify(visible),/editionId|workId|audio/);
+  await api('books/link',selection(rows),409);
+  await api('books/unlink',selection(rows),409);
+  await api('books/'+first.id,null,200,'DELETE');
+  assert.deepEqual(editionRows(DB),[stored]);
+  assert.equal((await api('preview')).books[0].workSlug,undefined);
+  await api('books/'+rows[1].id,{...rows[1],isbn:editions[1].isbn,doubanUrl:''},200,'PUT');
+  assert.equal(editionRows(DB).length,2);
+  await api('books/'+rows[2].id,{...rows[2],isbn:'',doubanUrl:''},200,'PUT');
+  assert.deepEqual(editionRows(DB).map(b=>b.isbn),[editions[1].isbn]);
+  const [corrected,empty]=await books();
+  assert.equal(corrected.isbn,editions[1].isbn);
+  assert.equal(empty.isbn,'');
+  const {isbn:omitted,...edit}=corrected;
+  await api('books/'+edit.id,{...edit,location:'变更位置'},200,'PUT');
+  assert.equal((await books())[0].isbn,omitted);
+  await api('books/'+edit.id,null,200,'DELETE');
+  assert.deepEqual(editionRows(DB),[]);
+});
+
+test('migration and rollback retain old slugs, notes, external IDs and independent visibility',async t=>{
+  const {api,DB,books}=setup(t);
+  const original=[{...paper,isbn:'0-306-40615-2'},{...digital,source:'weread-shelf',externalId:'remote'},audio];
+  const insert=DB.raw.prepare('INSERT INTO books VALUES (?,?,?,?)');
+  original.forEach((b,i)=>insert.run(b.id,b.slug,i===1?'weread:remote':b.medium+':'+b.isbn,
+    JSON.stringify({...b,createdAt:'2025-01-01',updatedAt:'2025-01-01'})));
+  DB.raw.prepare("INSERT INTO notes VALUES ('n','n','a',?)").run(JSON.stringify({id:'n',bookId:'a',content:'留存'}));
+  const originalNotes=DB.raw.prepare("SELECT * FROM notes").all();
+  const initial=await books();
+  assert.equal(editionRows(DB).length,1);
+  assert.deepEqual(initial.map(b=>[b.id,b.slug,b.isbn,b.public]),original.map(b=>[b.id,b.slug,isbn,b.public]));
+  const saved=storedCopies(DB);
+  assert.equal(saved[1].identity,'weread:remote');
+  assert.ok(saved.every(row=>!('isbn' in JSON.parse(row.payload))));
+  assert.throws(()=>DB.raw.prepare("UPDATE books SET payload=? WHERE id='a'").run(JSON.stringify({...paper,isbn:''})),/missing edition reference/);
+  assert.deepEqual(await books(),initial);
+  assert.deepEqual(storedCopies(DB),saved);
+  for (const path of ['export','export?full=1']) {
+    const target=setup(t);
+    const backup=await api(path);
+    assert.ok(backup.books.every(b=>b.isbn===isbn&&!('editionId' in b)));
+    assert.deepEqual(await target.api('restore',backup),{added:4,skipped:0});
+    assert.equal(editionRows(target.DB).length,1);
+    assert.deepEqual((await target.books()).map(b=>b.isbn),[isbn,isbn,isbn]);
+    assert.equal((await target.api('state?deferLive=1')).notes[0].bookId,paper.id);
+  }
+  const rollback=readFileSync(new URL('./migrations/rollback/0004_editions.sql',import.meta.url),'utf8');
+  DB.raw.exec(rollback);
+  DB.raw.exec(rollback);
+  assert.ok(storedCopies(DB).every(row=>JSON.parse(row.payload).isbn===isbn));
+  assert.deepEqual(await books(),initial);
+  assert.deepEqual(editionRows(DB).map(row=>row.isbn),[isbn]);
+  assert.deepEqual(DB.raw.prepare("SELECT * FROM notes").all(),originalNotes);
+  await api('books/a',null,409,'DELETE');
+});
+
+test('failed migration preserves all copies, and retry safely applies the complete upgrade',async t=>{
+  const {api,DB,books}=setup(t);
+  DB.raw.prepare('INSERT INTO books VALUES (?,?,?,?)').run('a','print',isbn,JSON.stringify(paper));
+  const before=storedCopies(DB);
+  DB.raw.exec(`CREATE TRIGGER stop_migration BEFORE UPDATE ON books BEGIN SELECT RAISE(ABORT,'test'); END`);
+  await api('state?deferLive=1',undefined,503);
+  assert.deepEqual(storedCopies(DB),before);
+  assert.equal(DB.raw.prepare("SELECT 1 FROM sqlite_master WHERE name='editions'").get(),undefined);
+  DB.raw.exec('DROP TRIGGER stop_migration');
+  assert.equal((await books())[0].isbn,isbn);
+  assert.equal(editionRows(DB).length,1);
+});
+
+test('linking and unlinking moves the whole ISBN even for additional copies and rejects partial groups',async t=>{
+  const {api,books,seed}=setup(t);
+  const first=await seed([paper,editions[2]]);
+  await api('books/link',selection(first));
+  const linked=await books();
+  await api('books',{books:[digital]});
+  await api('books/unlink',selection(linked),409);
+  const complete=await books();
+  assert.ok(complete.every(b=>b.workId===linked[0].workId));
+  await api('books/unlink',selection(complete));
+  const split=await books();
+  assert.ok(split.every(b=>!b.workId));
+  await api('books/link',selection(split.slice(0,2)),409);
+  const preview=await api('preview');
+  assert.equal(preview.books.length,2);
+  assert.ok(preview.books.every(b=>b.workSlug==='digital'||b.workSlug===split[2].slug));
+});
+
+test('WeRead, concurrent manual inserts and same-ISBN imports cannot create duplicate media',async t=>{
+  const {api,DB,env,books}=setup(t);
+  await api('export');
+  const requests=await Promise.all([1,2].map(()=>api('books',{books:[digital],includeId:true})));
+  assert.deepEqual(requests.map(r=>r.added).sort(),[0,1]);
+  assert.equal(requests.filter(r=>r.id).length,1);
+  const before=await books();
+  env.WEREAD_ENABLED='true';
+  env.WEREAD_API_KEY=crypto.randomUUID();
+  t.mock.method(globalThis,'fetch',async (url,init)=>{
+    const {api_name}=JSON.parse(init.body);
+    if (api_name==='/shelf/sync') return Response.json({books:[{bookId:'remote',title:'微信版',isbn}]});
+    if (api_name==='/book/info') return Response.json({bookId:'remote',isbn});
+    if (api_name==='/book/getprogress') return Response.json({bookId:'remote',book:{progress:42}});
+    if (api_name==='/book/bookmarklist') return Response.json({updated:[]});
+    if (api_name==='/review/list/mine') return Response.json({reviews:[]});
+    throw Error('unexpected API');
+  });
+  const submit=()=>api('weread/import',{ids:['remote'],enrich:false,includeReviews:false});
+  const result=await submit();
+  assert.equal(result.added,0);
+  assert.equal(result.skipped,1);
+  assert.deepEqual(await books(),before);
+  const original=before[0];
+  await api('books/'+original.id,{...original,medium:'paper'},200,'PUT');
+  assert.equal((await submit()).added,1);
+  assert.equal((await submit()).updated,1);
+  assert.equal((await books()).length,2);
+  assert.equal(editionRows(DB).length,1);
+  assert.ok(storedCopies(DB).every(row=>JSON.parse(row.payload).editionId===editionRows(DB)[0].id));
 });

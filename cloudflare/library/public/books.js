@@ -1,19 +1,9 @@
 import { $, all, esc, join, field, area, select, day, today, state, statuses, statusLabel, media, normalize, api, safeLink,
-  bindTask, bindDelete, formDialog, report, saved, addRows, notify, suggestCopyLink, candidateLookup, sameWorkCandidate } from './common.js';
+  bindTask, bindDelete, formDialog, report, saved, addRows, notify, suggestCopyLink, candidateLookup, sameWorkCandidate,
+  isbn13, validIsbn, isbnCopies, isbnCopyHint, workKey } from './common.js';
 import { readingInfo } from './reading.js';
 
-export function isbn13(input) {
-  const n = String(input||'').normalize('NFKC').replace(/[‐‑‒–—−]/g,'-')
-    .replace(/^isbn(?:\s*-\s*1[03])?\s*:?\s*/i,'').replace(/[\s-]/g,'').toUpperCase();
-  if (!n) return '';
-  const check = s => (10 - [...s].reduce((sum,c,i)=>sum+(i%2?3:1)*Number(c),0)%10)%10;
-  if (/^97[89]\d{10}$/.test(n) && Number(n[12]) === check(n.slice(0,12))) return n;
-  if (n!=='0000000000' && /^\d{9}[\dX]$/.test(n) && [...n].reduce((sum,c,i)=>sum+(10-i)*(c==='X'?10:Number(c)),0)%11===0) {
-    const head = '978'+n.slice(0,9);
-    return head+check(head);
-  }
-  throw Error('ISBN 校验未通过，请核对号码。不确定时可留空。');
-}
+export {isbn13};
 const resetRating = {doubanUrl:'', doubanRating:null, ratingUpdatedAt:''};
 const editionFields = ['isbn','title','author','publisher','publishedDate'];
 const metadataFields = [...editionFields,'category','coverUrl','description','doubanUrl','doubanRating','ratingUpdatedAt'];
@@ -266,7 +256,8 @@ export function entryVisibility(book, publishDefault=true) {
 export function copyDraft(book,shelf=[]) {
   const fields=[...editionFields,'category','doubanUrl','doubanRating','ratingUpdatedAt'];
   const taken=new Set([book.medium||'paper']);
-  if (book.workId) for (const copy of shelf) if (copy.workId===book.workId) taken.add(copy.medium||'paper');
+  for (const copy of isbnCopies(book,shelf)) taken.add(copy.medium||'paper');
+  if (!book.isbn&&book.workId) for (const copy of shelf) if (copy.workId===book.workId) taken.add(copy.medium||'paper');
   const medium=Object.keys(media).find(key=>!taken.has(key));
   return {
     ...Object.fromEntries(fields.filter(k=>present(book[k])).map(k=>[k,book[k]])),
@@ -284,24 +275,31 @@ function intakeKey(book) {
 export function intakeHint(book,matches) {
   if (!matches.length) return '';
   const current=intakeKey(book);
+  if (current.isbn&&!validIsbn(current.isbn)) return '';
   const duplicate=matches.some(b=>{
     if (b.source==='weread-shelf'||(b.medium||'paper')!==current.medium) return false;
-    if (current.isbn&&current.isbn===b.isbn || current.doubanUrl&&current.doubanUrl===b.doubanUrl) return true;
-    if (current.isbn||current.doubanUrl||b.isbn||b.doubanUrl) return false;
+    if (current.isbn&&b.isbn) return false;
+    if (current.doubanUrl||b.doubanUrl) return !!current.doubanUrl&&current.doubanUrl===b.doubanUrl;
     return editionFields.every(key=>normalize(current[key]).replace(/\s/g,'')===normalize(b[key]).replace(/\s/g,''));
   });
   if (duplicate) return `已有相同版本的${media[current.medium]}，重复藏本将跳过。请核对载体和版本。`;
+  const byIsbn=isbnCopyHint(current,matches);
+  if (byIsbn) return byIsbn;
   const forms=[...new Set(matches.map(b=>media[b.medium||'paper']))].join('、');
   return `可能已有对应的${forms}。新藏本会独立入库，可在「我的藏书」中确认关联。`;
 }
 
 async function saveCopy(source,data,d) {
   const result=await api('/api/books',{books:[data],includeId:true});
-  if (!result.added) throw Error('已有相同载体和版本的藏本。请核对 ISBN 和豆瓣条目，或直接关联已有藏本。');
+  if (!result.added) throw Error('已跳过重复藏本，原记录未改动。请核对载体、ISBN 和豆瓣条目。');
   d.close();
-  await saved('新藏本已单独入库。确认关联后会与原藏本一起展示。');
+  if (isbnCopies(data,[source]).length)
+    return saved(`新增的${media[data.medium]}已按 ISBN 自动归入原书目。`);
+  await saved('新藏本已入库。确认关联后会与原藏本一起展示。');
   // Never guess the inserted row by title or array position after a concurrent import.
   const added=result.id&&state.books.find(b=>b.id===result.id);
+  const current=state.books.find(b=>b.id===source.id);
+  if (added&&current&&workKey(added)===workKey(current)) return notify('新藏本已归入原书目。');
   if (!added||!suggestCopyLink(source,added))
     notify('新藏本已入库，尚未关联。请刷新后到「我的藏书」中关联藏本。');
 }
@@ -316,7 +314,7 @@ export function editBook(book = {}, replace, options = {}) {
   const body = `
     ${source?`<div class="callout">
       ${select('新增藏本的载体','medium',alternatives,book.medium)}
-      <small>沿用《${esc(source.title)}》的书目资料，请核对 ISBN、出版社和豆瓣条目。入库后再确认关联。</small>
+      <small>沿用《${esc(source.title)}》的书目资料，请核对 ISBN。相同 ISBN 自动归入原书目，ISBN 不同或缺失时可在入库后确认关联。</small>
       ${state.weread?'<small>需要同步微信笔记和进度时，请从微信书架导入。</small>':''}
     </div>`:''}
     ${privateOnly?'<p class="callout">微信读书记录仅供个人查看。</p>':`
@@ -353,7 +351,7 @@ export function editBook(book = {}, replace, options = {}) {
       ${field('分类','category',book.category,'placeholder="如 文学"')}
       ${select('阅读状态','status',{...statuses,unread:statusLabel({...book,status:'unread'})},book.status||'unread')}
       ${source?'':select('载体','medium',media,book.medium||'paper')}
-      ${editing?'':'<small class="wide warning" data-copy-hint role="status" hidden></small>'}
+      <small class="wide" data-copy-hint role="status" hidden></small>
       ${book.source==='weread-shelf'?`<label class="check wide"><input type="checkbox" name="statusManual" ${(book.statusManual??book.status==='paused')?'checked':''}>固定阅读状态，更新微信进度时保留我的选择</label>`:''}
       ${field('藏本位置 · 随书公开','location',book.location,'placeholder="如 书房 A 架第 3 层"','wide')}
     </div>
@@ -488,8 +486,8 @@ export function editBook(book = {}, replace, options = {}) {
   const formFields=[...metadataFields,'descriptionSource'];
   const read=()=>Object.fromEntries(formFields.map(k=>[k,f[k].value]));
   const copyHint=$('[data-copy-hint]',d);
-  const findCopies=copyHint&&candidateLookup(source?state.books.filter(b=>b.id!==source.id):state.books);
-  if (copyHint) f.medium.onchange=updatePreview;
+  const findCopies=candidateLookup(state.books);
+  f.medium.onchange=updatePreview;
   let change=0, reference=read();
   let linkedSubject=subject(reference.doubanUrl);
   bindCoverErrors(d);
@@ -500,11 +498,15 @@ export function editBook(book = {}, replace, options = {}) {
   }
   function updatePreview() {
     const b=read();
-    if (copyHint) {
-      const draft=intakeKey({...b,medium:f.medium.value});
-      copyHint.textContent=intakeHint(draft,findCopies(draft));
-      copyHint.hidden=!copyHint.textContent;
-    }
+    const draft=intakeKey({...b,medium:f.medium.value,id:book.id});
+    const candidates=findCopies(draft);
+    if (editing) {
+      const changed=draft.isbn!==book.isbn||draft.medium!==book.medium;
+      const copies=isbnCopies(draft,candidates);
+      copyHint.textContent=changed&&copies.length?(copies.some(b=>b.medium===draft.medium)?
+        '这个 ISBN 已有相同载体的藏本，请核对。':'保存后将按 ISBN 自动归入已有书目。'):'';
+    } else copyHint.textContent=intakeHint(draft,candidates);
+    copyHint.hidden=!copyHint.textContent;
     updateDescription(b);
     const uploaded=b.coverUrl.startsWith('data:');
     f.coverUrl.closest('label').hidden=uploaded;

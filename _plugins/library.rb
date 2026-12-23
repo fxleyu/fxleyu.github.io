@@ -26,7 +26,8 @@ module FXLEYU
       posts = site.posts.docs.to_h { |post| [post.url, post.data["title"]] }
       entries = {}
       counts = Hash.new(0)
-      snapshot["books"].each do |book|
+      books = expand_copies(snapshot["books"])
+      books.each do |book|
         check_book(book)
         slug = book["slug"]
         ensure_valid(!entries.key?(slug), "duplicate slug")
@@ -56,15 +57,14 @@ module FXLEYU
       end
       # Actions overlays the current release on the checked-in catalog. Never
       # copy a checked-in cover after its last book has been withdrawn.
-      covers = snapshot["books"].to_set { |book| book["coverUrl"] }
+      covers = books.to_set { |book| book["coverUrl"] }
       site.static_files.reject! do |file|
         path = File.join("/", file.relative_path)
         path.start_with?("/library/covers/") && !covers.include?(path)
       end
-      # Only the owner's explicit public links combine copies. Similar titles
-      # merely get extra identifying details on the shelf.
-      works = group_copies(snapshot["books"], entries)
-      by_title = snapshot["books"].group_by { |book| book["title"].sub(/[（(][^（）()]+[）)]\s*\z/, "").strip }
+      # Similar titles merely get extra identifying details on the shelf.
+      works = group_copies(books, entries)
+      by_title = books.group_by { |book| book["title"].sub(/[（(][^（）()]+[）)]\s*\z/, "").strip }
       by_title.each_value do |editions|
         next if editions.size == 1
 
@@ -80,8 +80,8 @@ module FXLEYU
       end
       site.data["shelf"] = {
         "works" => works, "entries" => entries, "statuses" => FILTERS, "counts" => counts,
-        "mediaCounts" => snapshot["books"].group_by { |b| b["medium"] }.transform_values(&:size),
-        "media" => MEDIA.select { |key, _| snapshot["books"].any? { |b| b["medium"] == key } },
+        "mediaCounts" => books.group_by { |b| b["medium"] }.transform_values(&:size),
+        "media" => MEDIA.select { |key, _| books.any? { |b| b["medium"] == key } },
         "note_kinds" => NOTE_KINDS,
         "groups" => entries.values.group_by { |entry| entry["group"] }.transform_values do |items|
           items.map { |entry| entry["category"] }.uniq
@@ -90,6 +90,27 @@ module FXLEYU
     end
 
     private
+
+    # Expand for display only. The catalog template must serialize the exact
+    # versioned snapshot, with one ISBN per entry and independent copy slugs.
+    def expand_copies(records)
+      isbns = Set.new
+      records.flat_map do |record|
+        ensure_valid(record.is_a?(Hash), "book")
+        isbn = record["isbn"]
+        ensure_valid(isbn == "" || (isbn.is_a?(String) && isbn.match?(/\A97[89]\d{10}\z/) && isbns.add?(isbn)), "invalid or duplicate ISBN")
+        next [record] unless record.key?("copies")
+
+        primary = record.dup
+        copies = primary.delete("copies")
+        ensure_valid(primary["isbn"].is_a?(String) && !primary["isbn"].strip.empty? &&
+                     primary.key?("workSlug") && copies.is_a?(Array) && !copies.empty?, "copies")
+        [primary] + copies.map do |copy|
+          ensure_valid(copy.is_a?(Hash) && !copy.key?("isbn") && copy["workSlug"] == primary["workSlug"], "copy ISBN or group")
+          copy.merge("isbn" => primary["isbn"])
+        end
+      end
+    end
 
     def group_copies(books, entries)
       groups = books.group_by { |book| book.fetch("workSlug", book["slug"]) }

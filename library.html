@@ -4,7 +4,7 @@ title: 个人图书馆
 permalink: /library/
 description: 风雪乐雨的公开书架，浏览藏书、阅读进度、读后感、笔记和相关文章。
 ---
-{% assign books = site.data.library.books %}
+{% assign copy_count = site.data.shelf.entries.size %}
 {% assign works = site.data.shelf.works %}
 <div class="apple-library bookshelf" id="bookshelf" data-version="{{ site.data.library.version | escape }}" data-catalog="{{ '/library/catalog.json' | relative_url }}">
     <header class="interior-heading">
@@ -21,7 +21,7 @@ description: 风雪乐雨的公开书架，浏览藏书、阅读进度、读后�
             <div class="library-filters">
                 <h2>阅读状态</h2>
                 <div class="archive-primary-topics" role="group" aria-label="阅读状态" data-controls hidden>
-                    <button class="topic-tag is-active" aria-pressed="true" data-status="">全部藏本 <span>{{ books.size }}</span></button>
+                    <button class="topic-tag is-active" aria-pressed="true" data-status="">全部藏本 <span>{{ copy_count }}</span></button>
                     {% for status in site.data.shelf.statuses %}
                         {% assign key = status[0] %}
                         {% assign count = site.data.shelf.counts[key] | default: 0 %}
@@ -71,7 +71,7 @@ description: 风雪乐雨的公开书架，浏览藏书、阅读进度、读后�
                     </label>
                 </div>
                 <noscript>
-                    <p>{{ works.size }} 种书 · {{ books.size }} 个藏本</p>
+                    <p>{{ works.size }} 种书 · {{ copy_count }} 个藏本</p>
                     {% for status in site.data.shelf.statuses %}
                     {% assign key = status[0] %}
                     {% assign count = site.data.shelf.counts[key] | default: 0 %}
@@ -106,7 +106,7 @@ description: 风雪乐雨的公开书架，浏览藏书、阅读进度、读后�
             </div>
             <p id="shelf-warning" role="alert" hidden>暂时无法搜索、筛选或排序。你仍可点开图书查看详情。 <button id="shelf-retry" type="button">重新加载</button></p>
             <div class="shelf-count is-total" data-controls hidden>
-                <span id="shelf-count" role="status">{{ works.size }} 种书 · {{ books.size }} 个藏本</span>
+                <span id="shelf-count" role="status">{{ works.size }} 种书 · {{ copy_count }} 个藏本</span>
                 <button id="shelf-reset" type="button" hidden>清除筛选</button>
             </div>
             <div id="shelf-results" class="shelf-results">
@@ -147,7 +147,7 @@ description: 风雪乐雨的公开书架，浏览藏书、阅读进度、读后�
                 </article>
             {% endfor %}
             </div>
-            {% if books.size == 0 %}<p>书架上还没有公开藏书。</p>{% endif %}
+            {% if copy_count == 0 %}<p>书架上还没有公开藏书。</p>{% endif %}
         </section>
     </div>
     <footer class="shelf-foot">

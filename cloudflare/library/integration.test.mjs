@@ -70,7 +70,8 @@ function setup(t) {
     const r=await api(rollback?'rollback':'releases',{baseVersion:p.baseVersion,version:p.version});
     assert.equal(r.version,p.version);
     const data=await pullLibrary(opts);
-    assert.deepEqual(data,{version:p.version,books:p.books});
+    const holdings=data.books.flatMap(({copies,...first})=>[first,...(copies||[]).map(c=>({...c,isbn:first.isbn}))]);
+    assert.deepEqual({version:data.version,books:holdings},{version:p.version,books:p.books});
     return data;
   };
   return {api,env,requests,settings,publish,fetchRelease,db:PUBLIC_DB.raw};
@@ -83,26 +84,39 @@ function seed(db,books) {
 const sample = JSON.parse(readFileSync(new URL('../../scripts/fixtures/library-legacy.json',import.meta.url),'utf8')).books;
 const book={title:'Test',slug:'a',public:true,id:'a',medium:'audio',location:'Shelf A',coverUrl:remote,externalId:'DO-NOT-SHARE'};
 const note={bookId:'a',chapter:'I',content:'text',quote:'quote',tags:['tag'],title:'title',kind:'thought'};
-test('linked copies reach Pages together, while hidden, orphaned and nonpublic links stay out', async t=>{
+test('one ISBN reaches Pages once with independent covers and notes, excluding unpublished holdings', async t=>{
   const {api,publish,db,fetchRelease}=setup(t);
   const copies=['paper','ebook','audio'].map((medium,i)=>({
-    id:medium,slug:medium,medium,title:'同一本书',isbn:'9780306406157',public:i!==2
+    id:medium,slug:medium,medium,title:'同一本书',isbn:i===1?'0-306-40615-2':'9780306406157',public:i!==2,
+    coverUrl:upload(i+1),createdAt:'2026-01-0'+(3-i)
   }));
   await api('restore',{books:copies,notes:copies.map(b=>({...note,bookId:b.id,content:b.id}))});
-  const rows=(await api('state?deferLive=1')).books;
-  await api('books/link',{ids:rows.map(b=>b.id),versions:rows.map(b=>b.updatedAt)});
   const {books}=await publish();
-  assert.deepEqual(books.map(b=>b.workSlug),['ebook','ebook']);
-  assert.ok(books.every(b=>b.notes[0].content===b.medium));
-  assert.doesNotMatch(JSON.stringify(books),/audio|workId/);
+  assert.equal(books.length,1);
+  const [edition]=books;
+  const [child]=edition.copies;
+  assert.equal(edition.isbn,'9780306406157');
+  assert.equal(child.workSlug,edition.workSlug);
+  assert.equal(child.isbn,undefined);
+  assert.equal(child.coverUrl,jpgPath(2));
+  assert.equal(edition.coverUrl,jpgPath(1));
+  assert.equal(edition.notes[0].content,'paper');
+  assert.equal(child.notes[0].content,'ebook');
+  assert.doesNotMatch(JSON.stringify(books),/audio|workId|editionId/);
+  assert.deepEqual((await api('publication-status')).changed,[]);
+  assert.deepEqual((await api('preview')).changes,[]);
   const digital=(await api('state?deferLive=1')).books.find(b=>b.medium==='ebook');
   await api('books/ebook',{...digital,public:false},200,'PUT');
   const remaining=(await publish()).books;
   assert.equal(remaining.length,1);
   assert.doesNotMatch(JSON.stringify(remaining),/ebook|audio|workSlug/);
   assert.deepEqual((await publish(true)).books,books);
-  for (const invalid of [[books[0]],[books[1]],books.map(b=>({...b,workSlug:'private'})),
-    books.map(b=>({...b,workId:'private'}))]) {
+  const {copies:extra,...primary}=edition;
+  for (const invalid of [[primary],[{...child,isbn:edition.isbn}],
+    [primary,{...child,isbn:edition.isbn}],[{...edition,copies:[]}],
+    [primary,{...child,isbn:'0-306-40615-2'}],
+    ...[{isbn:edition.isbn},{workSlug:'private'},{workId:'private'},{slug:primary.slug},{copies:[child]}]
+      .map(fields=>[{...edition,copies:[{...child,...fields}]}])]) {
     seed(db,invalid);
     assert.equal((await fetchRelease('catalog')).status,503);
   }
