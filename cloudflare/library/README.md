@@ -15,7 +15,7 @@
 - 在「我的藏书 → 手动录入」用书名或 ISBN 查找。自动查找优先查询微信读书和豆瓣，也可以只查其中一家或只在馆内匹配。豆瓣链接指向具体版本，微信读书的百分制评分与豆瓣评分分开显示。拍照录入后的联网补全也使用这两个来源。查书的 OpenAI 辅助默认关闭，拍照识别本身仍需 OpenAI。参见微信读书 Skill 的[搜索](https://github.com/Tencent/WeChatReading/blob/main/skills/search.md)和[图书详情](https://github.com/Tencent/WeChatReading/blob/main/skills/book.md)。
 - 在[微信读书管理页](https://fxleyu-library-admin.fxleyu.workers.dev/#weread)点「读取书架」，按书名、作者、分类、载体或导入状态筛选，勾选后点「导入或更新」。切换筛选会保留勾选。全选跳过私密阅读的书，仍可逐本勾选。只导入选中的电子书或有声书，默认不公开。每批最多 10 本。与同 ISBN 的纸书分开保留。参见[书架](https://github.com/Tencent/WeChatReading/blob/main/skills/shelf.md)。
 - 再次勾选已导入的书，或点「更新全部进度」，会更新阅读状态和可用的进度、阅读或收听时长，保留馆内编辑和笔记。进入微信读书页时自动同步本月统计，切换到本周、本年或累计时刷新对应周期。每个周期只保留最近一次成功的结果。参见[阅读统计](https://github.com/Tencent/WeChatReading/blob/main/skills/readdata.md)。
-- 个人统计、单书进度、时长和微信读书在线笔记均不进入公开快照或备份。JSON 备份保留已导入的书目和来源标识，恢复后可重新同步。要公开导入的书，请逐本列入发布并核对预览。
+- 个人统计、单书进度、时长和微信读书在线笔记均不进入公开快照或备份。JSON 备份保留已导入的书目和来源标识，恢复后可重新同步。单次恢复上限为 5000 本书、5000 条笔记和 20 MiB。要公开导入的书，请逐本列入发布并核对预览。
 
 ## 1. 准备本地配置
 

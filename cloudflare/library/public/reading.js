@@ -235,7 +235,7 @@ export function backup(root) {
     <div class="error" role="alert" hidden></div>
     </section>
     <section class="plain"><h2>从备份恢复</h2>
-    <p>选择 JSON 文件预览，确认后合并到当前书库。恢复不会直接更新公开网站。</p>
+    <p>选择 JSON 文件预览，确认后合并到当前书库。单次可恢复最多 5000 本书和 5000 条笔记，文件不超过 20 MiB。恢复不会直接更新公开网站。</p>
     <label class="button">选择备份文件<input type="file" accept=".json" aria-label="选择备份文件"></label>
     </section>`);
   bindTask(root,'#export',async()=>{
@@ -263,8 +263,15 @@ export function backup(root) {
       const data=JSON.parse(await file.text());
       if (!Array.isArray(data?.books)||!Array.isArray(data.notes)) throw Error('备份需含 books 和 notes 两组数据。');
       const {books,notes}=data;
-      if (books.length>1000 || notes.length>1000) throw Error('单次恢复最多 1000 本书及 1000 条笔记。');
-      const repeats=books.filter(b=>state.books.some(x=>x.id===b.id||(x.isbn&&x.isbn===b.isbn))).length;
+      if (books.length>5000 || notes.length>5000) throw Error('单次恢复最多 5000 本书及 5000 条笔记。');
+      const ids=new Set(state.books.map(b=>b.id));
+      const shelf=new Set(), isbns=new Set();
+      for (const b of state.books) {
+        if (b.source==='weread-shelf') shelf.add(b.externalId);
+        else if (b.isbn) isbns.add(b.isbn);
+      }
+      const repeats=books.filter(b=>ids.has(b.id)||
+        (b.source==='weread-shelf'?shelf.has(b.externalId):isbns.has(b.isbn))).length;
       formDialog('恢复预览',`<p>${esc(file.name)}</p>
         <p>包含 ${books.length} 本书、${notes.length} 条笔记。按标识或 ISBN 初步匹配到 ${repeats} 本重复图书。</p>
         <p class="muted">确认后由服务端校验并合并，请先备份当前数据。</p>`,

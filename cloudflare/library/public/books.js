@@ -28,7 +28,7 @@ export function coverPreview(value) {
     return url.startsWith('/')?'https://fxleyu.github.io'+url:url;
   if (/^https:\/\/img\d?\.doubanio\.com\/view\/subject\/[lms]\/public\/s[\da-z_-]{1,50}\.(?:jpe?g|png|webp)$/i.test(url))
     return '/api/cover?url='+encodeURIComponent(url);
-  if (url.length<=1200&&/^https:\/\/(?:weread-1258476243\.file\.myqcloud\.com\/weread\/cover|wfqqreader-1252317822\.image\.myqcloud\.com\/cover|weread\.qq\.com\/cover)\/[\w/-]+(?:\.(?:png|jpe?g|webp))?$/i.test(url))
+  if (url.length<=1200&&/^https:\/\/(?:(?:cdn\.weread\.qq\.com|weread-1258476243\.file\.myqcloud\.com)\/weread\/cover|wfqqreader-1252317822\.image\.myqcloud\.com\/cover|weread\.qq\.com\/cover)\/[\w/-]+(?:\.(?:png|jpe?g|webp))?$/i.test(url))
     return '/api/cover?url='+encodeURIComponent(url);
   if (url.length<=16000&&/^data:image\/jpeg;base64,\/9j\/[a-zA-Z0-9+/]+={0,2}$/.test(url)) return url;
   if (

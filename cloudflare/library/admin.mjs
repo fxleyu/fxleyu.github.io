@@ -179,7 +179,7 @@ var doubanImage = /^https:\/\/img\d?\.doubanio\.com\/view\/subject\/[lms]\/publi
 var isDoubanCover = __name((value) => typeof value === "string" && doubanImage.test(value), "isDoubanCover");
 function weReadCover(value) {
   if (typeof value !== "string" || value.length > 1200) return "";
-  return /^https:\/\/(?:weread-1258476243\.file\.myqcloud\.com\/weread\/cover|wfqqreader-1252317822\.image\.myqcloud\.com\/cover|weread\.qq\.com\/cover)\/[\w/-]+(?:\.(?:png|jpe?g|webp))?$/i.test(value) ? value : "";
+  return /^https:\/\/(?:(?:cdn\.weread\.qq\.com|weread-1258476243\.file\.myqcloud\.com)\/weread\/cover|wfqqreader-1252317822\.image\.myqcloud\.com\/cover|weread\.qq\.com\/cover)\/[\w/-]+(?:\.(?:png|jpe?g|webp))?$/i.test(value) ? value : "";
 }
 function catalogCover(value) {
   return typeof value === "string" && (/^\/img\/library\/[\w-]+\.(?:jpg|jpeg|png|svg|webp)$/i.test(value) || isDoubanCover(value) || weReadCover(value) || /^https:\/\/covers\.openlibrary\.org\/b\/(?:id|isbn)\/\d{1,13}-[SML]\.jpg(?:\?default=false)?$/.test(value) || /^https:\/\/books\.google\.com\/books\/content\?id=[\w-]{6,24}&printsec=frontcover&img=1&zoom=1$/.test(value)) ? value : "";
@@ -659,12 +659,42 @@ async function records(db, table) {
   return results.map((row) => JSON.parse(row.payload));
 }
 __name(records, "records");
+// Each statement binds a single array of [identity, record] pairs. Size it in
+// UTF-8 bytes so long notes and non-ASCII titles stay below D1's value limit.
+function insertGroups(db, statements, sql) {
+  const encoder = new TextEncoder();
+  const maxBytes = 1_500_000;
+  let rows = [], bytes = 2; // brackets
+  function flush() {
+    if (!rows.length) return;
+    statements.push(db.prepare(sql).bind("[" + rows.join(",") + "]"));
+    rows = [];
+    bytes = 2;
+  }
+  function add(identity, record) {
+    const row = JSON.stringify([identity, record]);
+    const size = encoder.encode(row).byteLength;
+    if (size + 2 > maxBytes) fail("单条记录过大，请缩减后重试。", 413);
+    if (bytes + size + 1 > maxBytes) flush();
+    bytes += size + Number(rows.length > 0);
+    rows.push(row);
+  }
+  return { add, flush };
+}
 async function insert(db, books, notes2, restore = false) {
-  const max = restore ? 1e3 : 100;
+  const max = restore ? 5000 : 100;
   if (![books, notes2].every((a) => Array.isArray(a) && a.length <= max)) fail("\u8BF7\u68C0\u67E5\u6570\u636E\u683C\u5F0F\uFF0C\u5355\u6279\u6700\u591A " + max + " \u6761\u3002");
   if (!books.length && !notes2.length) fail("\u6CA1\u6709\u53EF\u5BFC\u5165\u7684\u6570\u636E\u3002");
   const existing = await records(db, "books");
   const used = new Map(), remap = new Map(), statements = [];
+  const bookRows = insertGroups(db, statements, `INSERT INTO books(id,slug,identity,payload)
+    SELECT json_extract(value,'$[1].id'), json_extract(value,'$[1].slug'),
+           json_extract(value,'$[0]'), json_extract(value,'$[1]')
+    FROM json_each(?)`);
+  const noteRows = insertGroups(db, statements, `INSERT INTO notes(id,identity,book_id,payload)
+    SELECT json_extract(value,'$[1].id'), json_extract(value,'$[0]'),
+           nullif(json_extract(value,'$[1].bookId'),''), json_extract(value,'$[1]')
+    FROM json_each(?) WHERE 1 ON CONFLICT DO NOTHING`);
   const keys = b => ["id:" + b.id, "slug:" + b.slug, "key:" + bookKey(b),
     ...(b.source === "weread-shelf" ? [] : [b.doubanUrl, b.isbn])].filter(Boolean);
   const remember = __name((b) => keys(b).forEach((k) => used.set(k, b.id)), "remember");
@@ -680,13 +710,16 @@ async function insert(db, books, notes2, restore = false) {
     }
     if (hits.size) continue;
     remember(b);
-    statements.push(db.prepare("INSERT INTO books(id,slug,identity,payload) VALUES(?,?,?,?)").bind(b.id, b.slug, bookKey(b), JSON.stringify(b)));
+    bookRows.add(bookKey(b), b);
   }
+  bookRows.flush();
   for (const entry of notes2) {
     const n = asNote(entry, null, restore, remap);
     if (n.bookId && !used.has("id:" + n.bookId)) fail("\u627E\u4E0D\u5230\u7B14\u8BB0\u5173\u8054\u7684\u4E66\uFF0C\u8BF7\u68C0\u67E5\u5907\u4EFD\u3002");
-    statements.push(db.prepare("INSERT INTO notes(id,identity,book_id,payload) VALUES(?,?,?,?) ON CONFLICT DO NOTHING").bind(n.id, await noteKey(n), n.bookId || null, JSON.stringify(n)));
+    noteRows.add(await noteKey(n), n);
   }
+  noteRows.flush();
+  // The whole merge must commit together, including links to newly added books.
   const result = statements.length ? await db.batch(statements) : [];
   const added = result.reduce((sum, r) => sum + r.meta.changes, 0);
   return { added, skipped: books.length + notes2.length - added };

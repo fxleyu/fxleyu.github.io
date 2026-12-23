@@ -96,6 +96,20 @@ test('WeRead Skill and Douban resolve a shared edition before any third party or
   assert.ok(!Object.hasOwn(stored,'wereadRating'));
 });
 
+test('official WeRead CDN cover paths work in lookup and preview without accepting unrelated URLs',async t=>{
+  const {api,settings}=setup(t);
+  const cdn='https://cdn.weread.qq.com/weread/cover/48/yuewen_123/t6_yuewen_123.jpg';
+  settings.info=bookId=>({...info(bookId),cover:cdn});
+  const {books}=await api('lookup',{q:title,provider:'weread'});
+  assert.equal(books[0].coverUrl,cdn);
+  assert.equal(coverPreview(cdn),'/api/cover?url='+encodeURIComponent(cdn));
+  for (const invalid of [cdn+'?q=1',cdn.replace('/cover/','/other/'),cdn.replace('.com/','.com.example.org/')]) {
+    settings.info=bookId=>({...info(bookId),cover:invalid});
+    assert.equal(coverPreview(invalid),'');
+    assert.equal((await api('lookup',{q:title,provider:'weread'})).books[0].coverUrl,cover);
+  }
+});
+
 test('different ISBNs stay separate even with identical titles and authors',async t=>{
   const {api,settings,requests,paid}=setup(t);
   settings.doubanIsbn=other;
