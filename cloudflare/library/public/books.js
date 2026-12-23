@@ -1,5 +1,5 @@
 import { $, all, esc, join, field, area, select, day, today, state, statuses, statusLabel, media, normalize, api, safeLink,
-  bindTask, bindDelete, formDialog, report, saved, addRows } from './common.js';
+  bindTask, bindDelete, formDialog, report, saved, addRows, notify, suggestCopyLink, candidateLookup, sameWorkCandidate } from './common.js';
 import { readingInfo } from './reading.js';
 
 export function isbn13(input) {
@@ -261,12 +261,64 @@ export function entryVisibility(book, publishDefault=true) {
   return !book.id && ['manual','photo'].includes(book.source||'manual') && publishDefault;
 }
 
+// Carry over bibliographic fields only. A new copy has its own reading history,
+// cover, location and sharing preferences, even when the ISBN is identical.
+export function copyDraft(book,shelf=[]) {
+  const fields=[...editionFields,'category','doubanUrl','doubanRating','ratingUpdatedAt'];
+  const taken=new Set([book.medium||'paper']);
+  if (book.workId) for (const copy of shelf) if (copy.workId===book.workId) taken.add(copy.medium||'paper');
+  const medium=Object.keys(media).find(key=>!taken.has(key));
+  return {
+    ...Object.fromEntries(fields.filter(k=>present(book[k])).map(k=>[k,book[k]])),
+    medium:medium||((book.medium||'paper')==='paper'?'ebook':'paper'), source:'manual',
+    public:book.public===true&&!book.wereadSync?.sourcePrivate&&book.source!=='weread'
+  };
+}
+export function addCopy(book) {
+  editBook(copyDraft(book,state.books),null,{copyOf:book});
+}
+
+function intakeKey(book) {
+  return {...book,medium:book.medium||'paper',isbn:isbnKey(book.isbn),doubanUrl:subject(book.doubanUrl)};
+}
+export function intakeHint(book,matches) {
+  if (!matches.length) return '';
+  const current=intakeKey(book);
+  const duplicate=matches.some(b=>{
+    if (b.source==='weread-shelf'||(b.medium||'paper')!==current.medium) return false;
+    if (current.isbn&&current.isbn===b.isbn || current.doubanUrl&&current.doubanUrl===b.doubanUrl) return true;
+    if (current.isbn||current.doubanUrl||b.isbn||b.doubanUrl) return false;
+    return editionFields.every(key=>normalize(current[key]).replace(/\s/g,'')===normalize(b[key]).replace(/\s/g,''));
+  });
+  if (duplicate) return `已有相同版本的${media[current.medium]}，重复藏本将跳过。请核对载体和版本。`;
+  const forms=[...new Set(matches.map(b=>media[b.medium||'paper']))].join('、');
+  return `可能已有对应的${forms}。新藏本会独立入库，可在「我的藏书」中确认关联。`;
+}
+
+async function saveCopy(source,data,d) {
+  const result=await api('/api/books',{books:[data],includeId:true});
+  if (!result.added) throw Error('已有相同载体和版本的藏本。请核对 ISBN 和豆瓣条目，或直接关联已有藏本。');
+  d.close();
+  await saved('新藏本已单独入库。确认关联后会与原藏本一起展示。');
+  // Never guess the inserted row by title or array position after a concurrent import.
+  const added=result.id&&state.books.find(b=>b.id===result.id);
+  if (!added||!suggestCopyLink(source,added))
+    notify('新藏本已入库，尚未关联。请刷新后到「我的藏书」中关联藏本。');
+}
+
 export function editBook(book = {}, replace, options = {}) {
   const editing = Boolean(book.id);
   const privateOnly = book.source==='weread';
   const path = '/api/books/'+encodeURIComponent(book.id);
+  const source=options.copyOf;
+  const alternatives=source&&Object.fromEntries(Object.entries(media).filter(([key])=>key!==(source.medium||'paper')));
   let verifyEdition=false, encodingCover=false, visibilityChanged=false;
   const body = `
+    ${source?`<div class="callout">
+      ${select('新增藏本的载体','medium',alternatives,book.medium)}
+      <small>沿用《${esc(source.title)}》的书目资料，请核对 ISBN、出版社和豆瓣条目。入库后再确认关联。</small>
+      ${state.weread?'<small>需要同步微信笔记和进度时，请从微信书架导入。</small>':''}
+    </div>`:''}
     ${privateOnly?'<p class="callout">微信读书记录仅供个人查看。</p>':`
       ${options.image?comparison:''}
       <div class="lookup">
@@ -300,7 +352,8 @@ export function editBook(book = {}, replace, options = {}) {
       ${field('ISBN','isbn',book.isbn,'placeholder="10 或 13 位"')}
       ${field('分类','category',book.category,'placeholder="如 文学"')}
       ${select('阅读状态','status',{...statuses,unread:statusLabel({...book,status:'unread'})},book.status||'unread')}
-      ${select('载体','medium',media,book.medium||'paper')}
+      ${source?'':select('载体','medium',media,book.medium||'paper')}
+      ${editing?'':'<small class="wide warning" data-copy-hint role="status" hidden></small>'}
       ${book.source==='weread-shelf'?`<label class="check wide"><input type="checkbox" name="statusManual" ${(book.statusManual??book.status==='paused')?'checked':''}>固定阅读状态，更新微信进度时保留我的选择</label>`:''}
       ${field('藏本位置 · 随书公开','location',book.location,'placeholder="如 书房 A 架第 3 层"','wide')}
     </div>
@@ -344,7 +397,7 @@ export function editBook(book = {}, replace, options = {}) {
       </div>
       ${book.source==='weread-shelf'?sharingControls(book):''}
       <p class="muted">确认发布后，读者能看到这本书的封面、载体、评价、原创短评、藏本位置、馆内关联笔记及勾选公开的微信读书内容。保存只更新馆内数据。</p>`}`;
-  const d = formDialog(editing?'编辑藏书':replace?'核对版本':'手动录入',body,replace?'确定版本':editing?'保存修改':'确认入库',async values => {
+  const d = formDialog(editing?'编辑藏书':replace?'核对版本':source?'新增藏本':'手动录入',body,replace?'确定版本':editing?'保存修改':'确认入库',async values => {
     if (encodingCover) throw Error('请等待封面处理完毕。');
     values.title = values.title.trim();
     if (!values.title) throw Error('请填写书名。');
@@ -365,6 +418,7 @@ export function editBook(book = {}, replace, options = {}) {
     }
     if (replace) replace(data,visibilityChanged);
     else if (editing) { await api(path,data,'PUT'); await saved('已保存修改'); }
+    else if (source) await saveCopy(source,data,d);
     else await addRows('books',[data]);
   },{side:editing?'<button type="button" class="link danger" data-delete>删除藏书</button>':
     privateOnly?'':'<small data-selected role="status"></small>'});
@@ -433,6 +487,9 @@ export function editBook(book = {}, replace, options = {}) {
   const hint=$('#rating-hint',d);
   const formFields=[...metadataFields,'descriptionSource'];
   const read=()=>Object.fromEntries(formFields.map(k=>[k,f[k].value]));
+  const copyHint=$('[data-copy-hint]',d);
+  const findCopies=copyHint&&candidateLookup(source?state.books.filter(b=>b.id!==source.id):state.books);
+  if (copyHint) f.medium.onchange=updatePreview;
   let change=0, reference=read();
   let linkedSubject=subject(reference.doubanUrl);
   bindCoverErrors(d);
@@ -443,6 +500,11 @@ export function editBook(book = {}, replace, options = {}) {
   }
   function updatePreview() {
     const b=read();
+    if (copyHint) {
+      const draft=intakeKey({...b,medium:f.medium.value});
+      copyHint.textContent=intakeHint(draft,findCopies(draft));
+      copyHint.hidden=!copyHint.textContent;
+    }
     updateDescription(b);
     const uploaded=b.coverUrl.startsWith('data:');
     f.coverUrl.closest('label').hidden=uploaded;
@@ -725,6 +787,7 @@ export function selectedPhotoBooks(rows,publishDefault) {
 }
 
 function reviewCandidates(books,notice,image,ai) {
+  const findCopies=candidateLookup(state.books);
   const rows=books.map(b=>({
     original:b, book:{title:b.title,author:b.author,isbn:b.isbn,source:'photo'},
     chosen:true, pending:true, touched:false
@@ -780,21 +843,23 @@ function reviewCandidates(books,notice,image,ai) {
     $('#check-all',d).checked=rows.every(r=>r.chosen);
     $('#check-all',d).indeterminate=!$('#check-all',d).checked&&rows.some(r=>r.chosen);
     let chosen=0, publishing=0;
-    rows.forEach(({book:b,element,original,touched,chosen:selected},i)=>{
+    const earlier=[];
+    rows.forEach(({book:b,element,original,touched,chosen:selected})=>{
       const toggle=$('[data-publish]',element);
       toggle.checked=selected&&entryVisibility(b,publishBatch.checked);
       toggle.disabled=!selected;
       $('[data-follow-batch]',element).hidden=!selected||b.public===undefined;
       if (selected) chosen++;
       if (toggle.checked) publishing++;
-      const same=c=> b.isbn&&c.isbn ? isbnKey(c.isbn)===isbnKey(b.isbn) : b.title&&normalize(b.title)===normalize(c.title);
-      const duplicate=state.books.some(same)||rows.slice(0,i).some(r=>r.chosen&&same(r.book));
+      const current=intakeKey(b);
+      const matches=[...findCopies(current),...earlier.filter(other=>sameWorkCandidate(current,other))];
+      if (selected) earlier.push(current);
       const missing=[!b.title&&'书名',!b.author&&'作者',!b.isbn&&'ISBN'].filter(Boolean);
       $('[data-hint]',element).textContent=[
-        duplicate?'疑似重复':'',missing.length?'缺少'+missing.join('、'):'',
+        intakeHint(current,matches),missing.length?'缺少'+missing.join('、'):'',
         original?.needsReview&&!touched?'请核对原图':''
       ].filter(Boolean).join(' · ');
-      $('[data-meta]',element).textContent=[b.publisher,b.publishedDate,b.doubanRating!=null?'豆瓣 '+b.doubanRating:''].filter(Boolean).join(' · ');
+      $('[data-meta]',element).textContent=[media[current.medium],b.publisher,b.publishedDate,b.doubanRating!=null?'豆瓣 '+b.doubanRating:''].filter(Boolean).join(' · ');
     });
     $('[data-selected]',d).textContent=`选中 ${chosen} 本 · 待发布 ${publishing} 本 · 仅自己可见 ${chosen-publishing} 本`;
     $('[type=submit]',d).disabled=!chosen;

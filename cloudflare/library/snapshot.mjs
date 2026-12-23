@@ -869,7 +869,7 @@ __name(trustedJob, "trustedJob");
 function validDetails(book) {
   const count = Object.keys(book).length;
   if (count === fields.length) return true;
-  return count === fields.length + 3 && ["paper","audio","ebook"].includes(book.medium) &&
+  return count === fields.length + 3 + Number(Object.hasOwn(book,"workSlug")) && ["paper","audio","ebook"].includes(book.medium) &&
     typeof book.location === "string" && Array.isArray(book.notes) && book.notes.every(n =>
       n && Object.keys(n).length === 6 && ["title","chapter","content","quote"].every(k => typeof n[k] === "string") &&
       ["note","highlight","thought"].includes(n.kind) && Array.isArray(n.tags) && n.tags.every(tag => typeof tag === "string"));
@@ -898,6 +898,14 @@ __name(validBook, "validBook");
 async function checkedCatalog(row) {
   const data = JSON.parse(row.json);
   if (data?.version !== row.version || Object.keys(data).length !== 2 || !Array.isArray(data.books) || !data.books.every(validBook) || new Set(data.books.map((b) => b.slug)).size !== data.books.length) return null;
+  // A group can only name a public member of itself. No private identifiers.
+  const groups=new Map(), anchors=new Set();
+  for (const book of data.books) {
+    if (!Object.hasOwn(book,"workSlug")) continue;
+    if (book.slug===book.workSlug) anchors.add(book.slug);
+    groups.set(book.workSlug,(groups.get(book.workSlug)||0)+1);
+  }
+  for (const [slug,size] of groups) if (size<2 || !anchors.has(slug)) return null;
   const bytes = new TextEncoder().encode(JSON.stringify(data.books));
   const hash = await crypto.subtle.digest("SHA-256", bytes);
   const digest = Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join("");

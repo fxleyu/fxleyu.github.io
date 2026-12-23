@@ -11,7 +11,13 @@ export function statusLabel(book) {
   return book.status==='unread' && /^douban-\d+$/.test(book.slug) ? '未读' : statuses[book.status] || '未标记';
 }
 export const kinds = {note:'笔记', highlight:'划线', thought:'想法'};
-export const media = {paper:'纸书', ebook:'电子书', audio:'有声书'};
+export const media = {paper:'实体书', ebook:'电子书', audio:'有声书'};
+export const mediumTerms = {paper:'实体书 纸书 纸质书', ebook:'电子书', audio:'有声书 听书'};
+const mediaByTerm=new Map(Object.entries(mediumTerms).flatMap(([id,terms])=>terms.split(' ').map(t=>[t,id])));
+export function bookMatches(book,fields,query) {
+  return normalize(query).split(/\s+/).every(term=>mediaByTerm.has(term)
+    ? mediaByTerm.get(term)===book.medium : matches(fields,term));
+}
 export const sourceNames = {manual:'手动', history:'旧文', photo:'照片', weread:'微信读书', 'weread-shelf':'微信读书', file:'文件'};
 export const state = {};
 export const today = () => new Intl.DateTimeFormat('sv-SE', {timeZone:'Asia/Shanghai'}).format(new Date());
@@ -36,7 +42,79 @@ export function select(label, key, values, selected) {
     `<option value="${esc(k)}" ${k===selected?'selected':''}>${esc(v)}</option>`).join('')}</select></label>`;
 }
 export function bookPicker(selected, list = state.books) {
-  return select('关联藏书','bookId', Object.fromEntries([['','不关联'],...list.map(b=>[b.id,[b.title,b.author,b.isbn||b.publisher].filter(Boolean).join(' · ')])]), selected);
+  return select('关联藏本','bookId', Object.fromEntries([['','不关联'],...list.map(b=>[b.id,[b.title,media[b.medium],
+    b.source==='weread-shelf'?'微信读书':'',b.author,b.isbn||b.publisher,b.location].filter(Boolean).join(' · ')])]), selected);
+}
+
+// Only explicit links group copies. Bibliographic matches merely suggest a review.
+export const workKey = b => b.workId ? 'work:'+b.workId : 'book:'+b.id;
+export function groupCopies(books) {
+  const groups=new Map();
+  for (const b of books) {
+    const key=workKey(b);
+    if (!groups.has(key)) groups.set(key,[]);
+    groups.get(key).push(b);
+  }
+  return groups;
+}
+function matchKeys(book) {
+  const isbn=normalize(book.isbn).replace(/[\s-]/g,'');
+  const douban=normalize(book.doubanUrl).match(/^https:\/\/book\.douban\.com\/subject\/(\d+)\/?$/);
+  const title=normalize(book.title).replace(/\s+/g,'');
+  return [isbn&&'isbn:'+isbn,douban&&'douban:'+douban[1],title&&'title:'+title].filter(Boolean);
+}
+export function sameWorkCandidate(a,b) {
+  if ((a.id&&a.id===b.id)||(a.workId&&a.workId===b.workId)) return false;
+  const keys=matchKeys(a);
+  return matchKeys(b).some(key=>keys.includes(key));
+}
+export function candidateLookup(books) {
+  const index=new Map();
+  for (const b of books) for (const key of matchKeys(b)) {
+    if (!index.has(key)) index.set(key,[]);
+    index.get(key).push(b);
+  }
+  return row=>[...new Set(matchKeys(row).flatMap(k=>index.get(k)||[]))]
+    .filter(b=>!(row.id&&row.id===b.id)&&!(row.workId&&row.workId===b.workId));
+}
+export function suggestedWorks(books) {
+  const index=new Map(), result=new Set();
+  for (const book of books) {
+    const key=workKey(book);
+    for (const field of matchKeys(book)) {
+      if (!index.has(field)) index.set(field,key);
+      else if (index.get(field)!==key) {
+        result.add(index.get(field));
+        result.add(key);
+      }
+    }
+  }
+  return result;
+}
+export function copyLabel(book) {
+  return `<strong>${esc(book.title)}</strong>　${esc(media[book.medium])}
+    <small>${join([book.author,book.publisher,book.publishedDate,book.isbn&&'ISBN '+book.isbn])}</small>
+    <small>${join([sourceNames[book.source],statusLabel(book),book.doubanRating!=null?'豆瓣 '+book.doubanRating:'',book.location,
+      book.public?'列入下次发布':'下次发布不包含',book.wereadSync?.sourcePrivate?'微信已设为私密':''])}</small>`;
+}
+export function confirmCopies(copies,unlink=false) {
+  const message=unlink?'将第一本从这组移出，其余藏本继续保留。':'请核对下列全部藏本，尤其是同名书、不同译本和分卷。确认后书架将合为一项。';
+  return formDialog(unlink?'解除藏本关联':'确认关联藏本',
+    `<p class="batch-help">${message}各藏本的资料、笔记和公开设置保持独立，提交发布后公开书架才会更新。</p>
+    ${copies.map((b,i)=>`<div class="copy-record">${unlink&&!i?'<small class="warning">移出此藏本</small>':''}${copyLabel(b)}</div>`).join('')}`,
+    unlink?'确认解除':'确认关联',async()=>{
+      await api('/api/books/'+(unlink?'unlink':'link'),{
+        ids:copies.map(b=>b.id),versions:copies.map(b=>b.updatedAt||'')
+      });
+      await saved(unlink?'已解除关联，所有藏本均已保留。':'已关联 '+copies.length+' 个藏本。可在「管理藏本」中解除关联。');
+    });
+}
+export function suggestCopyLink(sourceBook,newBook) {
+  const current=state.books.find(b=>b.id===sourceBook.id);
+  const added=state.books.find(b=>b.id===newBook.id);
+  if (!current||!added||workKey(current)===workKey(added)) return;
+  const groups=groupCopies(state.books);
+  return confirmCopies([...groups.get(workKey(current)),...groups.get(workKey(added))]);
 }
 let timer;
 export function notify(message) {

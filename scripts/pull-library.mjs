@@ -65,7 +65,7 @@ function publicBook(book) {
   const extended = Object.hasOwn(book, 'medium');
   if (extended && (!['paper', 'ebook', 'audio'].includes(book.medium) || typeof book.location !== 'string' ||
       !Array.isArray(book.notes) || !book.notes.every(publicNote))) return false;
-  return Object.keys(book).length === fields.length + (extended ? 3 : 0) &&
+  return Object.keys(book).length === fields.length + (extended ? 3 + Number(Object.hasOwn(book,'workSlug')) : 0) &&
     fields.every(k => Object.hasOwn(book, k) && (k === 'doubanRating'
       ? book[k] === null || (Number.isFinite(book[k]) && book[k] >= 0 && book[k] <= 10)
       : typeof book[k] === 'string')) &&
@@ -81,6 +81,15 @@ function checkCatalog(data, version) {
       !data.books.every(publicBook) || new Set(data.books.map(b => b.slug)).size !== data.books.length ||
       sha256(JSON.stringify(data.books)) !== version) {
     throw new Error('Invalid or outdated library release');
+  }
+  const groups=new Map(), anchors=new Set();
+  for (const book of data.books) {
+    if (!Object.hasOwn(book,'workSlug')) continue;
+    if (book.slug===book.workSlug) anchors.add(book.slug);
+    groups.set(book.workSlug,(groups.get(book.workSlug)||0)+1);
+  }
+  for (const [slug,size] of groups) {
+    if (size<2 || !anchors.has(slug)) throw new Error('Invalid or outdated library release');
   }
 }
 

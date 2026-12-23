@@ -17,6 +17,11 @@ function noteFields(note) {
     return [note.quote, note.content, note.chapter, note.title, ...note.tags];
 }
 
+const formats = new Map([
+    ['纸书', 'paper'], ['纸质书', 'paper'], ['实体书', 'paper'],
+    ['电子书', 'ebook'], ['有声书', 'audio'], ['听书', 'audio']
+]);
+
 export function selectBooks(books, { query = '', category = '', status = '', medium = '', content = '', sort = 'recent' } = {}) {
     const terms = termsFor(query);
     const filtered = books.filter(book => {
@@ -32,7 +37,7 @@ export function selectBooks(books, { query = '', category = '', status = '', med
             book.description, book.review, book.articleTitle, book.location,
             ...(book.notes || []).flatMap(noteFields)
         ].map(normalize).join('\n');
-        return terms.every(term => text.includes(term));
+        return terms.every(term => formats.has(term) ? book.medium === formats.get(term) : text.includes(term));
     });
     if (sort === 'rating') {
         filtered.sort((a, b) => (b.doubanRating ?? -1) - (a.doubanRating ?? -1));
@@ -77,10 +82,23 @@ export function matchingNotes(book, query) {
     return matches;
 }
 
-function showMatches(book, query, expanded) {
-    const card = book.card;
+// Filter individual copies first. A paper copy must not inherit an ebook's notes or reading state.
+export function groupCopies(books, sort = 'recent') {
+    const works = new Map();
+    for (const book of books) {
+        const key = book.workSlug || book.slug;
+        if (!works.has(key)) works.set(key, []);
+        const group = works.get(key);
+        if (sort === 'recent' && key === book.slug) group.unshift(book);
+        else group.push(book);
+    }
+    return [...works.values()];
+}
+
+function showMatches(copies, query, expanded) {
+    const card = copies[0].card;
     card.querySelector('.shelf-matches')?.remove();
-    const matches = matchingNotes(book, query);
+    const matches = copies.flatMap(book => matchingNotes(book, query).map(item => ({ ...item, book })));
     if (!matches.length) return;
     const details = document.createElement('details');
     details.className = 'shelf-matches';
@@ -88,13 +106,13 @@ function showMatches(book, query, expanded) {
     const summary = document.createElement('summary');
     summary.textContent = '查看 ' + matches.length + ' 处匹配';
     details.append(summary);
-    const detail = card.querySelector('.shelf-detail').href;
     for (const item of matches) {
+        const detail = item.book.copy.querySelector('.shelf-detail').href;
         const link = document.createElement('a');
         link.href = detail + '#note-' + item.number;
         const label = document.createElement('span');
         const kind = item.kind === 'highlight' ? '划线' : item.kind === 'thought' ? '想法' : '笔记';
-        label.textContent = item.chapter + ' · ' + kind + ' ' + item.number;
+        label.textContent = [item.book.copyLabel, item.chapter, kind + ' ' + item.number].filter(Boolean).join(' · ');
         const mark = document.createElement('mark');
         mark.textContent = item.match;
         link.append(label, item.before, mark, item.after);
@@ -104,15 +122,26 @@ function showMatches(book, query, expanded) {
 }
 
 export function joinCatalog(snapshot, version, cards) {
-    if (snapshot?.version !== version || !Array.isArray(snapshot.books) || snapshot.books.length !== cards.length) {
+    if (snapshot?.version !== version || !Array.isArray(snapshot.books)) {
         throw new Error('The catalog version differs from the rendered page');
     }
-    return snapshot.books.map((book, index) => {
+    const groups = groupCopies(snapshot.books);
+    if (groups.length !== cards.length) throw new Error('The catalog version differs from the rendered page');
+    const bySlug = new Map();
+    groups.forEach((group, index) => {
         const card = cards[index];
-        if (book.slug !== card.dataset.slug) throw new Error('The catalog order differs from the rendered page');
-        return { ...book, card, group: card.dataset.group, filter: card.dataset.filter,
-            articleTitle: card.querySelector('.shelf-article')?.textContent };
+        const copies = card.querySelectorAll('.shelf-copy');
+        if (copies.length !== group.length || card.dataset.slug !== group[0].slug) {
+            throw new Error('The catalog order differs from the rendered page');
+        }
+        for (const [i, book] of group.entries()) {
+            const copy = copies[i];
+            if (copy.dataset.slug !== book.slug) throw new Error('The catalog order differs from the rendered page');
+            bySlug.set(book.slug, { ...book, card, copy, group: copy.dataset.group, filter: copy.dataset.filter,
+                copyLabel: copy.dataset.label, articleTitle: copy.dataset.article });
+        }
     });
+    return snapshot.books.map(book => bySlug.get(book.slug));
 }
 
 // One same-tab round trip. A direct visit to a book must not restore an unrelated search.
@@ -143,12 +172,12 @@ function setupBook(page) {
     if (visit) {
         try { history.replaceState({ ...history.state, libraryReturn: visit }, ''); } catch { /* Optional. */ }
         page.addEventListener('click', event => {
-            const back = event.target.closest('.interior-back');
-            if (back && plainClick(event)) rememberVisit(location.pathname, back.pathname, visit);
+            const link = event.target.closest('.interior-back, a[data-copy]');
+            if (link && plainClick(event)) rememberVisit(location.pathname, link.pathname, visit);
         });
     }
     function revealNote() {
-        if (!/^#note-\d+$/.test(location.hash)) return;
+        if (!/^#(?:copy-[\w-]+-)?note-\d+$/.test(location.hash)) return;
         const note = document.getElementById(location.hash.slice(1));
         if (!note) return;
         note.closest('details').open = true;
@@ -208,8 +237,21 @@ async function setupBookshelf(root) {
         const state = currentState();
         const matches = selectBooks(books, state);
         const filtering = Boolean(status || state.category || state.medium || state.content || input.value.trim());
-        for (const book of matches) showMatches(book, state.query, expanded[book.slug]);
-        results.replaceChildren(...matches.map(book => book.card));
+        const groups = groupCopies(matches, state.sort);
+        for (const group of groups) {
+            const { card, copy } = group[0];
+            if (group[0].workSlug) {
+                const selected = new Set(group.map(book => book.slug));
+                for (const item of card.querySelectorAll('.shelf-copy')) item.hidden = item !== copy;
+                for (const link of card.querySelectorAll('[data-copy]')) {
+                    link.hidden = !selected.has(link.dataset.copy);
+                }
+                const notes = card.querySelector('.shelf-notes');
+                if (notes) notes.href = copy.querySelector('.shelf-detail').href + '#reading-notes';
+            }
+            showMatches(group, state.query, expanded[card.dataset.slug]);
+        }
+        results.replaceChildren(...groups.map(group => group[0].card));
         results.classList.toggle('is-list', view === 'list');
         for (const button of views) {
             button.setAttribute('aria-pressed', String(button.dataset.view === view));
@@ -219,8 +261,7 @@ async function setupBookshelf(root) {
             button.classList.toggle('is-active', pressed);
             button.setAttribute('aria-pressed', String(pressed));
         }
-        count.textContent = !filtering ? '共 ' + books.length + ' 本'
-            : matches.length ? '找到 ' + matches.length + ' 本，共 ' + books.length + ' 本'
+        count.textContent = matches.length ? (filtering ? '找到 ' : '') + groups.length + ' 种书 · ' + matches.length + ' 个藏本'
             : '没有找到匹配的书。试试更短的关键词，或清除筛选。';
         count.parentElement.hidden = false;
         count.parentElement.classList.toggle('is-total', !filtering);

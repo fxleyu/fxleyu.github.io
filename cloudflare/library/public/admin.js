@@ -1,11 +1,12 @@
 import { $, all, esc, join, state, statuses, statusLabel, media, kinds, sourceNames, safeLink, day, bindTask,
-  matches, notify, api, refresh, saved, formDialog } from './common.js';
-import { editBook, openPhoto, coverPreview } from './books.js';
+  matches, notify, api, refresh, saved, formDialog, bookMatches, workKey, groupCopies, suggestedWorks,
+  candidateLookup, copyLabel, confirmCopies } from './common.js';
+import { editBook, openPhoto, coverPreview, addCopy } from './books.js';
 import { editNote, importNotes, libraryNotes, groupNotes, weread, backup, readingInfo, importShelf, openShelf, syncReading, retryReading, readingStatus, fillRatings, ratingHistory, ratingResult } from './reading.js';
 
 const main=$('#main');
 const tabs={books:'我的藏书', notes:'阅读笔记', weread:'微信读书', backup:'数据备份', publish:'发布书架'};
-let tab, q, quality, filter, category, visibility, noteSource, limit, sort='recent', mode='list';
+let tab, q, quality, filter, category, medium, relationship, visibility, noteSource, limit, sort='recent', mode='list';
 const noteExpansion=new Map();
 const camera=`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
   <path d="M2 8a2 2 0 0 1 2-2h3l2-3h6l2 3h3a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2Z"/>
@@ -18,7 +19,7 @@ function render() {
   if (next!==tab) {
     if (next==='publish'||next==='books') state.publication=null;
     noteExpansion.clear();
-    q='';quality='';filter='';category='';visibility='';noteSource='';limit=48;tab=next;
+    q=quality=filter=category=medium=relationship=visibility=noteSource='';limit=48;tab=next;
     window.scrollTo(0,0);
   }
   document.title=tabs[tab]+' · 个人图书馆 | FXLEYU';
@@ -65,6 +66,10 @@ function library(books) {
   const filters=[['',books?'全部藏书':'全部笔记'],...Object.entries(labels)].filter(([key])=>
     !['paused','unknown'].includes(key)||key===filter||data.some(row=>predicate(row,key)));
   const catalog=new Map(state.books.map(b=>[b.id,b]));
+  const works=groupCopies(state.books);
+  const suggestions=books?suggestedWorks(state.books):new Set();
+  const linkedCount=[...works.values()].filter(group=>group.length>1).length;
+  if (relationship==='linked'&&!linkedCount||relationship==='suggested'&&!suggestions.size) relationship='';
   const bookNotes=new Map();
   if (books) for (const n of state.notes) {
     if (!bookNotes.has(n.bookId)) bookNotes.set(n.bookId,[]);
@@ -77,16 +82,21 @@ function library(books) {
     ${books?`<div class="options">
       <select aria-label="分类" id="category"><option value="">全部分类</option>
         ${categories.map(c=>`<option ${c===category?'selected':''}>${esc(c)}</option>`).join('')}</select>
+      <select aria-label="载体" id="medium"><option value="">全部载体</option>
+        ${Object.entries(media).map(([key,label])=>`<option value="${key}">${label}（${data.filter(b=>b.medium===key).length}）</option>`).join('')}</select>
       <select aria-label="公开范围" id="visibility"><option value="">全部公开设置</option><option value="own">下次发布不包含（${data.filter(b=>b.public!==true).length}）</option><option value="share">列入下次发布（${data.filter(b=>b.public===true).length}）</option></select>
       <select aria-label="资料完整度" id="quality"><option value="">全部资料</option>
         ${Object.entries(gaps).map(([key,[label,predicate]])=>`<option value="${key}">${label}（${data.filter(predicate).length}）</option>`).join('')}</select>
+      ${linkedCount||suggestions.size?`<select aria-label="藏本关联" id="relationship"><option value="">全部关联状态</option>
+        ${suggestions.size?`<option value="suggested">可能是同一本书（${suggestions.size} 项）</option>`:''}
+        ${linkedCount?`<option value="linked">有多个藏本（${linkedCount} 种）</option>`:''}</select>`:''}
       ${missing.length?`<button class="link" id="check-ratings">核对豆瓣评分（${missing.length} 本缺分）</button>`:''}</div>
       <div class="aside-note"><p>${state.books.filter(b=>b.public===true).length} 本列入下次发布</p><a href="#publish">预览公开书架 →</a></div>`:
       '<p class="aside-note">笔记按书归类，最近有笔记的书排在前面。可在<a href="#weread">微信读书</a>导出原始笔记。</p>'}
     </aside>
     <section>
       <div class="toolbar">
-        <input type="search" aria-label="搜索" placeholder="${books?'搜书名、作者、ISBN 或笔记':'搜索书名、正文、书摘、章节或标签'}" value="${esc(q)}">
+        <input type="search" aria-label="搜索" placeholder="${books?'搜书名、作者、ISBN、载体或笔记':'搜索书名、正文、书摘、章节或标签'}" value="${esc(q)}">
         ${hasCopies?`<select id="note-source" aria-label="笔记来源"><option value="">全部来源</option>
           <option value="local">馆内笔记</option><option value="weread">微信读书</option></select>`:''}
         ${books?`<select id="sort" aria-label="排序"><option value="recent">最近收录</option><option value="rating">豆瓣评分从高到低</option><option value="title">按书名</option></select>
@@ -131,12 +141,17 @@ function library(books) {
       if (!books&&noteSource&&(noteSource==='weread')!==(item.source==='weread-shelf')) return false;
       if (books&&quality&&!gaps[quality][1](item)) return false;
       if (books&&category&&category!==item.category) return false;
+      if (books&&medium&&medium!==item.medium) return false;
+      if (books&&relationship==='linked'&&works.get(workKey(item)).length<2) return false;
+      if (books&&relationship==='suggested'&&!suggestions.has(workKey(item))) return false;
       if (books&&visibility&&(visibility==='share')!==(item.public===true)) return false;
       if (!q) return true;
       if (!books) return matches([...noteFields(item),catalog.get(item.bookId)?.title],q);
-      return matches([item.title,item.author,item.isbn,item.publisher,item.description,item.category,item.location,
+      const fields=[item.title,item.author,item.isbn,item.publisher,item.description,item.category,item.location,
+        sourceNames[item.source],
         item.review,item.wereadRatingInfo,item.wereadReview,...(item.wereadNotes||[]).flatMap(noteFields),
-        ...(bookNotes.get(item.id)||[]).flatMap(noteFields)],q);
+        ...(bookNotes.get(item.id)||[]).flatMap(noteFields)];
+      return bookMatches(item,fields,q);
     });
     for (const button of all('[data-filter]',main)) {
       $('span',button).textContent=matchesSearch.filter(n=>predicate(n,button.dataset.filter)).length;
@@ -145,29 +160,35 @@ function library(books) {
     if (books&&sort==='recent') rows.sort((a,b)=>a.source==='history'?(b.source==='history'?0:1):b.source==='history'?-1:(b.createdAt||'').localeCompare(a.createdAt||''));
     if (books&&sort==='rating') rows.sort((a,b)=>(b.doubanRating??-1)-(a.doubanRating??-1));
     if (books&&sort==='title') rows.sort((a,b)=>a.title.localeCompare(b.title,'zh-CN'));
-    const groups=books?null:groupNotes(rows,catalog);
-    const linked=groups?.filter(g=>g.book).length;
-    const heading=linked?`${linked} 本书 · `:'';
-    $('#summary').textContent=`${heading}共 ${rows.length} ${books?'本':'条'}${data.length!==rows.length?'　/　全部 '+data.length:''}`;
+    const groups=books?[...groupCopies(rows).values()]:groupNotes(rows,catalog);
+    const linked=books?0:groups.filter(g=>g.book).length;
+    const heading=books?`共 ${groups.length} 种书 · ${rows.length} 本藏书`:`${linked?linked+' 本书 · ':''}共 ${rows.length} 条`;
+    $('#summary').textContent=heading+(data.length!==rows.length?'　/　全部 '+data.length:'');
     if (books) showBatchAction($('#summary'),rows,bookNotes);
     const box=$('#rows');
     box.className=(books&&mode==='grid'&&rows.length)?'grid':'';
+    const page=groups.slice(0,limit);
+    const cards=books?page.map(group=>group[0]):[];
     if (!rows.length) box.innerHTML=data.length
       ?'<div class="empty"><h2>没有匹配项</h2><button id="clear">重置筛选</button></div>':empty(books);
-    else if (books) box.innerHTML=rows.slice(0,limit).map(bookCard).join('');
-    else showNoteGroups(box,groups,rows);
-    if ($('#clear')) $('#clear').onclick=()=>{q=category=filter=visibility=quality=noteSource='';noteExpansion.clear();render();};
+    else if (books) box.innerHTML=page.map((group,i)=>{
+      const key=workKey(group[0]);
+      return bookCard(group,i,works.get(key).length,suggestions.has(key),bookNotes);
+    }).join('');
+    else showNoteGroups(box,groups,rows,catalog);
+    if ($('#clear')) $('#clear').onclick=()=>{q=category=medium=relationship=filter=visibility=quality=noteSource='';noteExpansion.clear();render();};
     if ($('#start')) $('#start').onclick=()=>books?editBook():editNote();
     for (const img of all('.cover img',box)) {
       img.onerror=()=>img.remove();
       img.src=img.dataset.src;
     }
-    $('#more').hidden=limit>=(groups||rows).length;
+    $('#more').hidden=limit>=groups.length;
     if (!books) return;
-    for (const b of all('[data-edit]',box)) b.onclick=()=>editBook(rows[b.dataset.edit]);
-    for (const b of all('[data-add-note]',box)) b.onclick=()=>editNote({bookId:rows[b.dataset.addNote].id});
+    for (const b of all('[data-copies]',box)) b.onclick=()=>manageCopies(cards[b.dataset.copies],works);
+    for (const b of all('[data-edit]',box)) b.onclick=()=>editBook(cards[b.dataset.edit]);
+    for (const b of all('[data-add-note]',box)) b.onclick=()=>editNote({bookId:cards[b.dataset.addNote].id});
     for (const b of all('[data-progress]',box)) {
-      const id=rows[b.dataset.progress].externalId;
+      const id=cards[b.dataset.progress].externalId;
       bindTask(b.closest('.book'),'[data-progress]',()=>importShelf([id],true),'更新中…');
     }
   }
@@ -187,6 +208,12 @@ function library(books) {
     $('#note-source').onchange=e=>{noteSource=e.target.value;refilter();};
   }
   if (books) {
+    for (const [selector,value,change] of [['#medium',medium,v=>medium=v],['#relationship',relationship,v=>relationship=v]]) {
+      const control=$(selector,main);
+      if (!control) continue;
+      control.value=value;
+      control.onchange=()=>{change(control.value);refilter();};
+    }
     $('#quality').value=quality;
     $('#quality').onchange=e=>{quality=e.target.value;refilter();};
     $('#visibility').value=visibility;
@@ -235,7 +262,7 @@ function includeBooks(books,privateCount,bookNotes) {
     ${privateCount?`<p class="warning">已跳过 ${privateCount} 本微信私密书。如需公开，请逐本编辑。</p>`:''}
     <div class="batch-options">
       <label class="check"><input type="checkbox" data-all-books>全选这 ${books.length} 本</label>
-      ${paperCount&&paperCount<books.length?`<button type="button" class="link" data-paper>只选纸书（${paperCount} 本）</button>`:''}
+      ${paperCount&&paperCount<books.length?`<button type="button" class="link" data-paper>只选实体书（${paperCount} 本）</button>`:''}
     </div>
     ${list}`,'加入并预览',async()=>{
       const ids=selected().map(b=>b.id);
@@ -279,45 +306,114 @@ function bookCover(b) {
   const image=cover?`<img alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" data-src="${esc(cover)}">`:'';
   return `<span class="cover c${(b.title?.codePointAt(0)||0)%5}" aria-hidden="true"><span>${esc(b.title)}</span>${image}</span>`;
 }
-function bookCard(b,i) {
+function bookCard(group,i,total,suggested,bookNotes) {
+  const b=group[0], multi=total>1;
+  const notes=group.reduce((n,item)=>n+(bookNotes.get(item.id)?.length||0)+(item.wereadNotes?.length||0),0);
+  const primary=multi?`data-copies="${i}" aria-label="管理《${esc(b.title)}》的 ${total} 个藏本"`:
+    `data-edit="${i}" aria-label="编辑 ${esc(b.title)}"`;
+  const tags=[...new Set(group.map(item=>item.medium))].map(m=>
+    `<span class="medium-tag ${esc(m)}">${esc(media[m])}</span>`).join(' ');
   return `<article class="book">
-    <button data-edit="${i}" class="open" aria-label="编辑 ${esc(b.title)}">
+    <button ${primary} class="open">
       ${bookCover(b)}
-      <span class="info"><strong>${esc(b.title)}</strong> <span class="reading-label">${statusLabel(b)}</span>
-        <small>${join([b.author,b.publisher,b.publishedDate])}</small>
-        <small>${join([b.category,media[b.medium],b.location,b.wereadNotes?.length?'微信笔记 '+b.wereadNotes.length+' 条':''])}</small>
-        ${b.wereadSync?.sourcePrivate&&b.public?'<small class="warning">微信已设为私密，仍列入下次发布</small>':''}
-        ${readingInfo(b)}
+      <span class="info"><strong>${esc(b.title)}</strong> ${tags}
+        ${multi?`<small>${join([b.author,group.length<total?`匹配 ${group.length} / ${total} 个藏本`:`${total} 个藏本`,notes?notes+' 条笔记':''])}</small>`:
+          `<span class="reading-label">${statusLabel(b)}</span>
+          <small>${join([b.author,b.publisher,b.publishedDate])}</small>
+          <small>${join([b.category,b.location,notes?notes+' 条笔记':''])}</small>`}
+        ${group.map(item=>`${multi?`<small>${join([media[item.medium],statusLabel(item),item.doubanRating!=null?'豆瓣 '+item.doubanRating:'',item.location||item.publisher])} · <span data-publication="${esc(item.slug)}">${visibilityLabel(item)}</span></small>`:''}
+          ${item.wereadSync?.sourcePrivate&&item.public?'<small class="warning">微信已设为私密，仍列入下次发布</small>':''}
+          ${readingInfo(item)}`).join('')}
       </span>
     </button>
-    <div class="book-options">
+    ${multi?'':`<div class="book-options">
       <div>${b.doubanRating!=null?'豆瓣 '+Number(b.doubanRating).toFixed(1):'暂无豆瓣评分'}</div>
       <small data-publication="${esc(b.slug)}">${visibilityLabel(b)}</small>
-    </div>
-    <div class="book-actions"><button class="link" data-edit="${i}">编辑</button>
+    </div>`}
+    <div class="book-actions">${multi?'':`<button class="link" data-edit="${i}">编辑</button>
       <button class="link" data-add-note="${i}">记笔记</button>
       ${state.weread && b.source==='weread-shelf' && b.externalId
-        ?`<button class="link" data-progress="${i}" aria-label="更新《${esc(b.title)}》的微信读书进度">更新进度</button>`:''}</div>
+        ?`<button class="link" data-progress="${i}" aria-label="更新《${esc(b.title)}》的微信读书进度">更新进度</button>`:''}`}
+      ${b.source!=='weread'?`<button class="link" data-copies="${i}">${multi?'管理藏本':'关联藏本'}${suggested?'（有匹配）':''}</button>`:''}
+    </div>
     </article>`;
 }
-function showNoteGroups(box,groups,rows) {
+function manageCopies(book,works) {
+  const key=workKey(book), current=works.get(key);
+  const lookup=candidateLookup(state.books);
+  const suggested=new Set(current.flatMap(lookup).map(workKey));
+  const choices=[...works.values()].filter(group=>workKey(group[0])!==key&&group[0].source!=='weread');
+  const selected=new Set();
+  const d=formDialog(current.length>1?'管理藏本':'关联藏本',`
+    ${current.map((b,i)=>`<div class="copy-record">${copyLabel(b)}${readingInfo(b)}
+      <div class="actions">
+        <button type="button" class="link" data-edit-copy="${i}">编辑</button>
+        <button type="button" class="link" data-note-copy="${i}">记笔记</button>
+        ${state.weread&&b.source==='weread-shelf'&&b.externalId?`<button type="button" class="link" data-sync-copy="${i}">更新进度</button>`:''}
+        ${current.length>1?`<button type="button" class="link" data-separate="${i}">解除关联</button>`:''}
+      </div></div>`).join('')}
+    <button type="button" data-new-copy>＋ 新增其他载体</button>
+    <h3>关联馆内已有藏本</h3>
+    <p class="batch-help">按 ISBN、豆瓣条目或书名推荐。不同译本或分卷可保留为独立图书。</p>
+    <input type="search" aria-label="查找已有藏本" placeholder="搜索全馆书名、作者或 ISBN">
+    <div data-candidates></div>`,'核对关联',()=>{
+      if (!selected.size) return false;
+      confirmCopies([...current,...[...selected].flat()]);
+    },{side:'<small role="status"></small>'});
+  d.classList.add('copy-dialog');
+  const search=$('input[type=search]',d), list=$('[data-candidates]',d);
+  const choose=fn=>{d.close();fn();};
+  $('[data-new-copy]',d).onclick=()=>choose(()=>addCopy(book));
+  current.forEach((b,i)=>{
+    $(`[data-edit-copy="${i}"]`,d).onclick=()=>choose(()=>editBook(b));
+    $(`[data-note-copy="${i}"]`,d).onclick=()=>choose(()=>editNote({bookId:b.id}));
+    if (current.length>1) $(`[data-separate="${i}"]`,d).onclick=()=>choose(()=>confirmCopies([b,...current.filter(item=>item!==b)],true));
+    const sync=`[data-sync-copy="${i}"]`;
+    if ($(sync,d)) bindTask(d,sync,async()=>{await importShelf([b.externalId],true); d.close();},'更新中…');
+  });
+  function count() {
+    const n=[...selected].reduce((count,group)=>count+group.length,0);
+    $('[type=submit]',d).disabled=!n;
+    $('[role=status]',d).textContent=n?'另选 '+n+' 本':'';
+  }
+  function renderChoices() {
+    const q=search.value.trim();
+    const groups=choices.filter(group=>selected.has(group)||(q?group.some(b=>
+      bookMatches(b,[b.title,b.author,b.isbn,b.publisher],q)):suggested.has(workKey(group[0]))));
+    list.innerHTML=groups.slice(0,50).map((group,i)=>`<label class="batch-book">
+      <input type="checkbox" data-choice="${i}" ${selected.has(group)?'checked':''}>
+      <span>${group.map(b=>`<span class="copy-choice">${copyLabel(b)}</span>`).join('')}</span></label>`).join('')||
+      `<p class="muted">${q?'未找到其他藏本。':'暂无匹配，可搜索其他书名或新增藏本。'}</p>`;
+    if (groups.length>50) list.insertAdjacentHTML('beforeend','<small>仅显示前 50 项，请缩小搜索范围。</small>');
+    list.onchange=e=>{
+      const group=groups[e.target.dataset.choice];
+      if (e.target.checked) selected.add(group);
+      else selected.delete(group);
+      count();
+    };
+  }
+  search.oninput=renderChoices;
+  renderChoices();
+  count();
+}
+function showNoteGroups(box,groups,rows,catalog) {
   // Page by book, not by entry. Only render the chapters of expanded books.
-  box.innerHTML=groups.slice(0,limit).map(({book,count,hasCopies,kindCounts},i)=>`
+  box.innerHTML=groups.slice(0,limit).map(({book,count,sharing,owners,kindCounts},i)=>`
     <section class="note-book">
       <div class="note-heading">
         <h2><button class="note-toggle" aria-controls="chapters-${i}">
           ${book?bookCover(book):''}
           <span class="note-title"><strong>${esc(book?.title||'未关联图书')}</strong>
-            ${book?`<small>${join([book.author,media[book.medium],book.publisher])}</small>`:''}
+            ${book?`<small>${join([book.author,...new Set([...owners].map(b=>media[b.medium])),owners.size>1?owners.size+' 个藏本':book.publisher])}</small>`:''}
             <small>${join([`划线 ${kindCounts.highlight}`,`想法 ${kindCounts.thought}`,`手记 ${kindCounts.note}`])}</small>
           </span><span class="note-count">${count} 条</span>
         </button></h2>
-        ${hasCopies?'<button class="link" data-manage-sharing>微信笔记分享设置</button>':''}
+        ${[...sharing].map((b,j)=>`<button class="link" data-manage-sharing="${j}">微信笔记分享设置${sharing.size>1?' · '+esc(b.title):''}</button>`).join('')}
       </div>
       <div id="chapters-${i}" class="note-chapters" hidden></div>
     </section>`).join('');
   const toggles=all('.note-book',box).map((section,i)=>{
-    const {book,chapters}=groups[i];
+    const {book,chapters,sharing}=groups[i];
     const toggle=$('.note-toggle',section), body=$('.note-chapters',section);
     function expand(open) {
       toggle.setAttribute('aria-expanded',String(open));
@@ -325,22 +421,22 @@ function showNoteGroups(box,groups,rows) {
       if (!open||body.childElementCount) return;
       body.innerHTML=[...chapters].map(([chapter,indices])=>`
         ${chapter||chapters.size>1?`<h3>${esc(chapter||'未标注章节')}<small>${indices.length} 条</small></h3>`:''}
-        ${indices.map(index=>noteCard(rows[index],index,book)).join('')}`).join('');
+        ${indices.map(index=>noteCard(rows[index],index,catalog.get(rows[index].bookId))).join('')}`).join('');
     }
     function setOpen(open) {
-      noteExpansion.set(book?.id,open);
+      noteExpansion.set(book&&workKey(book),open);
       expand(open);
     }
     section.onclick=e=>{
       const button=e.target.closest('button');
       if (!button) return;
       if (button===toggle) { setOpen(body.hidden); updateAll(); }
-      else if (button.hasAttribute('data-manage-sharing')) editBook(book,null,{focusSharing:true});
+      else if (button.hasAttribute('data-manage-sharing')) editBook([...sharing][button.dataset.manageSharing],null,{focusSharing:true});
       else if (button.hasAttribute('data-edit')) editNote(rows[button.dataset.edit]);
       else if (button.hasAttribute('data-manage-copy'))
-        editBook(book,null,{noteKey:rows[button.dataset.manageCopy].key});
+        editBook(catalog.get(rows[button.dataset.manageCopy].bookId),null,{noteKey:rows[button.dataset.manageCopy].key});
     };
-    expand(noteExpansion.get(book?.id)??(groups.length===1||!!q));
+    expand(noteExpansion.get(book&&workKey(book))??(groups.length===1||!!q));
     return {body,setOpen};
   });
   const summary=$('#summary');
@@ -363,7 +459,7 @@ function noteCard(n,i,book) {
   return `<article class="note">
     ${n.title&&n.title!==book?.title?`<strong>${esc(n.title)}</strong>`:''}
     <div class="split">
-      <small>${join([kinds[n.kind],sourceNames[n.source],day(n.createdAt),
+      <small>${join([kinds[n.kind],media[book?.medium],sourceNames[n.source],day(n.createdAt),
         book?(visible?'列入下次发布':'下次发布不包含'):'未关联 · 仅自己可见'])}</small>
       ${synced?`<button class="link" data-manage-copy="${i}" title="在藏书中定位这条微信笔记">查看馆内副本</button>`:
         `<button class="link" data-edit="${i}">编辑</button>`}
@@ -462,7 +558,7 @@ async function checkPublication() {
 
 const releaseLabels={title:'书名',location:'藏本位置',notes:'笔记与统计',slug:'网址标识',author:'作者',publisher:'出版社',publishedDate:'出版日期',isbn:'ISBN',description:'简介',
   coverUrl:'封面',category:'分类',doubanUrl:'豆瓣链接',doubanRating:'豆瓣评分',ratingUpdatedAt:'核对日期',review:'评价与短评',
-  articleUrl:'关联文章',medium:'载体',status:'状态',createdAt:'收录日期',ratingSource:'评分来源'};
+  articleUrl:'关联文章',medium:'载体',workSlug:'藏本关联',status:'状态',createdAt:'收录日期',ratingSource:'评分来源'};
 
 function noteTotals(notes=[]) {
   const parts={'馆内笔记':0,'微信划线':0,'章节想法':0,'单书统计':0};
@@ -484,6 +580,10 @@ function previewValue(book,key,source) {
   if (key==='coverUrl') return previewCover(book,source);
   if (key==='status') return esc(statusLabel(book));
   if (key==='medium') return esc(media[value]||value);
+  if (key==='workSlug') {
+    const target=state.books.find(item=>item.slug===value);
+    return target?`与《${esc(target.title)}》同组（${esc(media[target.medium])}）`:'已关联';
+  }
   if (key==='notes') return value.length?`<strong>${noteTotals(value)}</strong>${value.map(n=>
     `<p>${join([n.title||kinds[n.kind],n.chapter,n.tags?.join('、')])}<br>${esc([n.quote,n.content].filter(Boolean).join('\n'))}</p>`).join('')}`:'无';
   return esc(value);
@@ -496,7 +596,7 @@ function previewRow(book,change,source) {
   const keys=fields||Object.keys(book).filter(k=>k!=='slug'&&k!=='title'&&book[k]!=null&&book[k]!==''&&
     (k!=='notes'||book.notes.length));
   return `<details class="preview-book"><summary>${previewCover(book,source)}
-    <span>${label?`<span class="reading-label">${label}</span> `:''}${esc(book.title)}
+    <span>${label?`<span class="reading-label">${label}</span> `:''}${esc(book.title)} ${book.medium?`<span class="medium-tag ${esc(book.medium)}">${esc(media[book.medium])}</span>`:''}
     <small>${fields?join(fields.map(k=>releaseLabels[k]||k)):join([book.author,book.isbn,book.location?'含位置':'',book.review?'含评价':''])}</small>
     ${book.notes?.length?`<small>${noteTotals(book.notes)}</small>`:''}</span></summary>
     <dl>${keys.map(key=>`<dt>${esc(releaseLabels[key]||key)}</dt><dd>${before?`<div class="old-value"><small>上次提交</small>${previewValue(before,key)}</div><small>本次预览</small>`:''}${previewValue(book,key,source)}</dd>`).join('')}</dl></details>`;
@@ -515,7 +615,8 @@ async function publish(previous=false) {
     const source=new Map(state.books.map(b=>[b.slug,b]));
     const catalog=new Map(books.map(b=>[b.slug,b]));
     const notes=noteTotals(books.flatMap(b=>b.notes||[]));
-    const summary=`共 ${books.length} 本，${books.filter(b=>b.coverUrl).length} 本有封面，${books.filter(b=>b.review).length} 本有评价，${books.filter(b=>b.location).length} 本含藏本位置。${notes}`;
+    const distinct=new Set(books.map(b=>b.workSlug||b.slug)).size;
+    const summary=`共 ${distinct} 种书、${books.length} 本藏书，${books.filter(b=>b.coverUrl).length} 本有封面，${books.filter(b=>b.review).length} 本有评价，${books.filter(b=>b.location).length} 本含藏本位置。${notes}`;
     root.dataset.base=baseVersion;
     root.dataset.version=version;
     root.innerHTML=`<div class="split"><h2>${previous?'恢复前核对':'本次发布预览'}</h2><div class="actions">

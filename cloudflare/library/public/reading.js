@@ -1,5 +1,5 @@
-import { $, all, esc, join, area, field, select, bookPicker, formDialog, kinds, media, statuses, state,
-  safeLink, bindTask, bindDelete, addRows, api, saved, matches, report, notify } from './common.js';
+import { $, all, esc, join, area, field, select, bookPicker, formDialog, kinds, media, statuses, state, workKey,
+  safeLink, bindTask, bindDelete, addRows, api, saved, matches, report, notify, candidateLookup, mediumTerms } from './common.js';
 
 const parseTags = text=>[...new Set(text.split(/[,，、\s]+/).filter(Boolean))];
 
@@ -23,16 +23,21 @@ export function groupNotes(rows, catalog) {
   const groups=new Map();
   rows.forEach((note,index)=>{
     const book=catalog.get(note.bookId);
-    const id=book?.id;
-    if (!groups.has(id)) groups.set(id,{book,count:0,kindCounts:{note:0,highlight:0,thought:0},chapters:new Map(),latest:'',hasCopies:false});
+    const id=book&&workKey(book);
+    if (!groups.has(id)) groups.set(id,{book,count:0,kindCounts:{note:0,highlight:0,thought:0},chapters:new Map(),
+      latest:'',hasCopies:false,owners:new Set(),sharing:new Set()});
     const group=groups.get(id);
+    if (book) group.owners.add(book);
     const chapter=(note.chapter||'').trim();
     if (!group.chapters.has(chapter)) group.chapters.set(chapter,[]);
     group.chapters.get(chapter).push(index);
     group.count++;
     group.kindCounts[Object.hasOwn(kinds,note.kind)?note.kind:'note']++;
     if (note.createdAt>group.latest) group.latest=note.createdAt;
-    if (book&&note.source==='weread-shelf') group.hasCopies=true;
+    if (book&&note.source==='weread-shelf') {
+      group.hasCopies=true;
+      group.sharing.add(book);
+    }
   });
   return [...groups.values()].sort((a,b)=>
     Number(!!b.book)-Number(!!a.book)||b.latest.localeCompare(a.latest));
@@ -379,7 +384,7 @@ function download(name,content,type) {
 export function backup(root) {
   root.insertAdjacentHTML('beforeend',`<section class="plain">
     <h2>备份藏书和馆内笔记</h2>
-    <p>基础备份包含藏书、馆内笔记、微信书目标识、评价、分享设置与删除记录。两种 JSON 备份都能恢复，均不含登录信息、服务密钥和账号汇总统计。</p>
+    <p>基础备份包含藏书、藏本关联、馆内笔记、微信书目标识、评价、分享设置与删除记录。两种 JSON 备份都能恢复，均不含登录信息、服务密钥和账号汇总统计。</p>
     <div class="actions"><button id="export">下载基础备份（JSON）</button><button id="markdown">导出馆内笔记（Markdown）</button></div>
     <h3>完整离线备份</h3>
     <p>额外保存馆内已有的微信划线、章节想法和单书阅读统计，包含未公开的内容。文件未加密，请妥善保管。要获取微信原始笔记，请前往<a href="#weread">微信读书</a>。</p>
@@ -387,7 +392,7 @@ export function backup(root) {
     <div class="error" role="alert" hidden></div>
     </section>
     <section class="plain"><h2>从备份补回缺失记录</h2>
-    <p>先预览，确认后再合并。已有书目及其微信副本保持原样，重复笔记会跳过。恢复不会自动发布。</p>
+    <p>先预览，确认后再合并。只恢复本次新增藏本之间的关联。已有书目及其微信副本保持原样，重复笔记会跳过。恢复不会自动发布。</p>
     <small>支持基础或完整 JSON 备份，最多 5000 本书、5000 条馆内笔记，文件不超过 20 MiB。</small>
     <label class="button">选择备份文件<input type="file" accept=".json" aria-label="选择备份文件"></label>
     </section>`);
@@ -514,17 +519,27 @@ export function sharingPreview(book,existing,options) {
   return {scope,publish,changed,closed,conflict:!!(book.secret&&publish)};
 }
 
+export function shelfCopyHint(row,lookup) {
+  const copies=lookup(row).filter(b=>b.source!=='weread-shelf'||b.externalId!==row.externalId);
+  const forms=[...new Set(copies.map(b=>media[b.medium||'paper']))].join('、');
+  return forms?`馆内可能已有对应的${forms}。导入后可到「我的藏书」中确认关联。`:'';
+}
+
 function chooseShelf({books,ebookCount,albumCount,hasArticles}) {
   const selectable=b=>b.title&&typeof b.externalId==='string'&&/^(?:album:)?[a-zA-Z0-9_-]{1,160}$/.test(b.externalId);
   const selected=new Set();
   const localBooks=()=>new Map(state.books.filter(b=>b.source==='weread-shelf'&&b.externalId).map(b=>[b.externalId,b]));
-  let imported=localBooks(), visible=[];
+  let imported=localBooks(), visible=[], findCopies=candidateLookup(state.books);
+  function copyHint(row,local) {
+    const hint=local?'':shelfCopyHint(row,findCopies);
+    return hint?`<small class="reading-info">${esc(hint)}</small>`:'';
+  }
   const remote=new Map(books.map(b=>[b.externalId,b]));
   const d=formDialog('从微信书架选书',`
     <div data-choose>
     <small>电子书 ${Number(ebookCount)} 本 · 有声书 ${Number(albumCount)} 本${hasArticles?' · 不含文章收藏':''}</small>
     <div class="toolbar shelf-tools">
-      <input type="search" aria-label="搜索微信书架" placeholder="搜索书名、作者或分类">
+      <input type="search" aria-label="搜索微信书架" placeholder="搜索书名、作者、分类或载体">
       <select aria-label="载体" data-medium><option value="">全部载体</option><option value="ebook">电子书</option><option value="audio">有声书</option></select>
       <select aria-label="导入状态" data-imported><option value="">全部图书</option><option value="new">未导入</option><option value="imported">已导入</option><option value="selected">已选</option></select>
     </div>
@@ -565,6 +580,7 @@ function chooseShelf({books,ebookCount,albumCount,hasArticles}) {
           shareHighlights:!!values.shareHighlights,shareThoughts:!!values.shareThoughts,shareStats:!!values.shareStats});
       } catch(e) {
         imported=localBooks();
+        findCopies=candidateLookup(state.books);
         choose();
         filter();
         throw e;
@@ -607,6 +623,7 @@ function chooseShelf({books,ebookCount,albumCount,hasArticles}) {
       return `<div><strong>${esc(row.title)}</strong>
         <small>${join([local?'更新':'导入',media[row.medium],row.secret?'私密阅读':'',info.scope,
           info.closed.length?'已关闭分享的项目有'+info.closed.join('、'):''])}</small>
+        ${copyHint(row,local)}
         ${info.conflict?'<small class="warning">微信已设为私密，本书仍在公开范围内。请到「发布」核对是否撤下。</small>':''}
       </div>`;
     }).join('');
@@ -642,7 +659,7 @@ function chooseShelf({books,ebookCount,albumCount,hasArticles}) {
       const id=b.externalId;
       return (!medium.value||b.medium===medium.value) &&
         (!status.value||(status.value==='selected'?selected.has(id):imported.has(id)===(status.value==='imported'))) &&
-        matches([b.title,b.author,b.category],search.value);
+        matches([b.title,b.author,b.category,mediumTerms[b.medium]],search.value);
     });
     $('[data-matches]',d).textContent=`找到 ${visible.length} 本，共 ${books.length} 本`;
     target.innerHTML=visible.map((b,i)=>{
@@ -656,7 +673,7 @@ function chooseShelf({books,ebookCount,albumCount,hasArticles}) {
           ${b.secret?'<span class="warning">私密阅读</span>':''}
           ${local?`<span class="imported">已导入 · ${local.public?'列入下次发布':'下次发布不包含'}</span>`:''}
           ${b.secret&&local?.public?'<small class="warning">微信已设为私密，本书仍在公开范围内。</small>':''}
-          <small>${label}</small>${readingInfo(local||b)}
+          <small>${label}</small>${readingInfo(local||b)}${copyHint(b,local)}
           ${!selectable(b)?'<small>缺少有效书名或标识，无法导入。</small>':''}</span>
         </label>${remoteLink(b.sourceUrl)}
       </div>`;

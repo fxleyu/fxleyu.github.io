@@ -117,6 +117,21 @@ test('only exact public schemas and content-addressed paths reach the cover endp
   }
 });
 
+test('linked copies only reference an anchor in their own public group', async t => {
+  const a = { ...expanded, workSlug:'test' };
+  const b = { ...a, slug:'other', medium:'ebook' };
+  const valid = mockRelease(t, [a,b]);
+  assert.deepEqual((await pullLibrary(env)).books, [a,b]);
+  valid.mock.restore();
+  for (const rows of [[a],[expanded,b],[{...a,workSlug:'other'},b],
+    [a,{...b,workSlug:null}], [a,{...b,workId:'not-public'}],
+    [{...a,workSlug:'hidden'},{...b,workSlug:'hidden'}]]) {
+    const fetch = mockRelease(t, rows);
+    await assert.rejects(pullLibrary(env), /Invalid or outdated/);
+    fetch.mock.restore();
+  }
+});
+
 test('failed, redirected, mislabelled, corrupt and oversized covers block publication', async t => {
   const oversized = Buffer.alloc(2_000_001);
   jpg.copy(oversized);

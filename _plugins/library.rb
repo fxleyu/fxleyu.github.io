@@ -10,7 +10,7 @@ module FXLEYU
     FIELDS = %w[slug title author publisher publishedDate isbn category status description
                 coverUrl doubanUrl doubanRating ratingUpdatedAt review articleUrl].freeze
     EXTENDED_FIELDS = (FIELDS + %w[medium location notes]).freeze
-    MEDIA = { "paper" => "纸书", "ebook" => "电子书", "audio" => "有声书" }.freeze
+    MEDIA = { "paper" => "实体书", "ebook" => "电子书", "audio" => "有声书" }.freeze
     NOTE_FIELDS = %w[title chapter kind content quote tags].freeze
     NOTE_KINDS = { "note" => "笔记", "highlight" => "划线", "thought" => "想法" }.freeze
     STATUS = { "reading" => "在读", "unread" => "想读", "finished" => "已读",
@@ -61,6 +61,9 @@ module FXLEYU
         path = File.join("/", file.relative_path)
         path.start_with?("/library/covers/") && !covers.include?(path)
       end
+      # Only the owner's explicit public links combine copies. Similar titles
+      # merely get extra identifying details on the shelf.
+      works = group_copies(snapshot["books"], entries)
       by_title = snapshot["books"].group_by { |book| book["title"].sub(/[（(][^（）()]+[）)]\s*\z/, "").strip }
       by_title.each_value do |editions|
         next if editions.size == 1
@@ -69,13 +72,15 @@ module FXLEYU
         editions.each do |book|
           entry = entries.fetch(book["slug"])
           year = book["publishedDate"][/\A\d{4}/]
-          parts = [year && "#{year} 年版", entry["medium"]]
+          parts = []
+          parts << "#{year} 年版" if year
           parts << "ISBN #{book['isbn']}" if !book["isbn"].empty? && years[year].size > 1
-          entry["edition"] = parts.compact.join(" · ")
+          entry["edition"] = parts.join(" · ") unless parts.empty?
         end
       end
       site.data["shelf"] = {
-        "entries" => entries, "statuses" => FILTERS, "counts" => counts,
+        "works" => works, "entries" => entries, "statuses" => FILTERS, "counts" => counts,
+        "mediaCounts" => snapshot["books"].group_by { |b| b["medium"] }.transform_values(&:size),
         "media" => MEDIA.select { |key, _| snapshot["books"].any? { |b| b["medium"] == key } },
         "note_kinds" => NOTE_KINDS,
         "groups" => entries.values.group_by { |entry| entry["group"] }.transform_values do |items|
@@ -85,6 +90,30 @@ module FXLEYU
     end
 
     private
+
+    def group_copies(books, entries)
+      groups = books.group_by { |book| book.fetch("workSlug", book["slug"]) }
+      groups.each_with_object({}) do |(slug, copies), works|
+        if copies.size > 1 || copies.first.key?("workSlug")
+          primary = copies.index { |copy| copy["slug"] == slug }
+          ensure_valid(copies.size > 1 && primary &&
+                       copies.all? { |c| c["workSlug"] == slug }, "copy group")
+          copies.unshift(copies.delete_at(primary))
+        end
+        copies.group_by { |copy| copy["medium"] }.each_value do |same|
+          same.each_with_index do |copy, i|
+            entry = entries.fetch(copy["slug"])
+            entry["copyLabel"] = same.size > 1 ? "#{entry['medium']} #{i + 1}" : entry["medium"]
+          end
+        end
+        info = copies.map { |copy| entries.fetch(copy["slug"]) }
+        works[slug] = {
+          "copies" => copies, "noteCount" => info.sum { |entry| entry["noteCount"] },
+          "noteLabel" => copies.size == 1 ? entries[slug]["noteLabel"] : "笔记",
+          "articles" => info.reject { |entry| entry["article"].empty? }.uniq { |entry| entry["article"] }
+        }
+      end
+    end
 
     def browse_group(category)
       case category
@@ -138,7 +167,12 @@ module FXLEYU
     def check_book(book)
       ensure_valid(book.is_a?(Hash), "book")
       extended = book.key?("medium")
-      ensure_valid(book.keys.sort == (extended ? EXTENDED_FIELDS : FIELDS).sort, "field list")
+      fields = extended ? EXTENDED_FIELDS : FIELDS
+      if extended && book.key?("workSlug")
+        fields += ["workSlug"]
+        ensure_valid(book["workSlug"].is_a?(String) && book["workSlug"].match?(/\A[a-zA-Z0-9][a-zA-Z0-9_-]*\z/), "work slug")
+      end
+      ensure_valid(book.keys.sort == fields.sort, "field list")
       ensure_valid((FIELDS - ["doubanRating"]).all? { |key| book[key].is_a?(String) }, "field type")
       if extended
         ensure_valid(MEDIA.key?(book["medium"]) && book["location"].is_a?(String), "medium or location")

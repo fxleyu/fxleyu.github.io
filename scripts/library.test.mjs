@@ -4,7 +4,7 @@ import test from 'node:test';
 import vm from 'node:vm';
 
 const source = await readFile(new URL('../assets/js/library.js', import.meta.url), 'utf8');
-const { selectBooks, joinCatalog, matchingNotes } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
+const { selectBooks, joinCatalog, matchingNotes, groupCopies } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
 
 const books = [
     { slug: 'a', title: '书 10', author: 'Tom', category: '设计', status: 'finished', isbn: '978-1-2345-6789-7', doubanRating: null },
@@ -63,12 +63,52 @@ test('ordering is stable, keeps different editions and sorts missing scores belo
     assert.deepEqual(select({ sort: 'recent' }), ['a', 'b', 'c', 'd']);
 });
 
+const paper = { ...books[0], slug: 'paper', workSlug: 'paper', medium: 'paper', description: '含电子书下载说明' };
+const ebook = { ...marked, title: paper.title, slug: 'ebook', workSlug: 'paper', status: 'reading', doubanRating: 9.0 };
+const audio = { ...books[1], title: paper.title, slug: 'audio', medium: 'audio' };
+const copies = [ebook, audio, paper];
+
+test('only confirmed copies share a card, respecting the public primary and the current sort', () => {
+    assert.deepEqual(groupCopies(copies), [[paper, ebook], [audio]]);
+    assert.deepEqual(groupCopies(selectBooks(copies, { sort: 'rating' }), 'rating'), [[ebook, paper], [audio]]);
+    assert.deepEqual(groupCopies([ebook]), [[ebook]]);
+    assert.deepEqual(groupCopies(books), books.map(book => [book]));
+    assert.deepEqual(groupCopies([]), []);
+});
+
+test('medium terms, status, category and notes must match the same copy before grouping', () => {
+    for (const query of ['实体书', '纸书', '纸质书']) {
+        assert.deepEqual(selectBooks(copies, { query: query + ' Tom' }), [paper]);
+    }
+    assert.deepEqual(selectBooks(copies, { query: '电子书' }), [ebook]);
+    assert.deepEqual(selectBooks(copies, { query: '有声书' }), [audio]);
+    assert.deepEqual(selectBooks(copies, { query: '电子书', medium: 'paper' }), []);
+    assert.deepEqual(selectBooks(copies, { query: '实体书', content: 'notes' }), []);
+    assert.deepEqual(selectBooks(copies, { query: '电子书', status: 'finished' }), []);
+    assert.deepEqual(groupCopies(selectBooks(copies, { query: 'CPU', category: 'group:技术', medium: 'ebook' })), [[ebook]]);
+});
+
+function cardFor(...books) {
+    const copies = books.map(({slug}) => ({
+        dataset: { slug, article: slug === 'b' ? '初探并发' : undefined }
+    }));
+    return { dataset: { slug: books[0].slug }, querySelectorAll: () => copies };
+}
+
+test('each linked copy retains its own detail and note target in the public card', () => {
+    const catalog = { version: 'public-v1', books: copies };
+    const cards = [cardFor(paper, ebook), cardFor(audio)];
+    const joined = joinCatalog(catalog, 'public-v1', cards);
+    assert.deepEqual(joined.map(b => b.slug), ['ebook', 'audio', 'paper']);
+    assert.equal(joined[0].card, joined[2].card);
+    assert.equal(selectBooks(joined, { query: 'CPU' })[0].copy.dataset.slug, 'ebook');
+    assert.throws(() => joinCatalog(catalog, 'public-v1', [cardFor(paper), cards[1]]), /order/);
+    assert.throws(() => joinCatalog(catalog, 'public-v1', [cardFor(ebook, paper), cards[1]]), /order/);
+});
+
 test('only a matching catalog may rearrange the static cards and attached articles are searchable', () => {
     const catalog = { version: 'public-v1', books };
-    const cards = books.map(({slug}) => ({
-        dataset: { slug },
-        querySelector: () => slug === 'b' ? { textContent: '初探并发' } : null
-    }));
+    const cards = books.map(book => cardFor(book));
     const joined = joinCatalog(catalog, 'public-v1', cards);
     assert.equal(selectBooks(joined, { query: '初探' })[0].card, cards[1]);
     assert.throws(() => joinCatalog(catalog, 'public-v2', cards), /version/);

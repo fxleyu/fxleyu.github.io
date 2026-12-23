@@ -5,6 +5,7 @@ permalink: /library/
 description: 风雪乐雨的公开书架，浏览藏书、阅读进度、读后感、笔记和相关文章。
 ---
 {% assign books = site.data.library.books %}
+{% assign works = site.data.shelf.works %}
 <div class="apple-library bookshelf" id="bookshelf" data-version="{{ site.data.library.version | escape }}" data-catalog="{{ '/library/catalog.json' | relative_url }}">
     <header class="interior-heading">
         <h1>个人图书馆</h1><p class="archive-range" lang="en">Books</p>
@@ -20,7 +21,7 @@ description: 风雪乐雨的公开书架，浏览藏书、阅读进度、读后�
             <div class="library-filters">
                 <h2>阅读状态</h2>
                 <div class="archive-primary-topics" role="group" aria-label="阅读状态" data-controls hidden>
-                    <button class="topic-tag is-active" aria-pressed="true" data-status="">全部 <span>{{ books.size }}</span></button>
+                    <button class="topic-tag is-active" aria-pressed="true" data-status="">全部藏本 <span>{{ books.size }}</span></button>
                     {% for status in site.data.shelf.statuses %}
                         {% assign key = status[0] %}
                         {% assign count = site.data.shelf.counts[key] | default: 0 %}
@@ -54,7 +55,8 @@ description: 风雪乐雨的公开书架，浏览藏书、阅读进度、读后�
                         <select id="shelf-medium">
                             <option value="">全部载体</option>
                             {% for medium in site.data.shelf.media %}
-                            <option value="{{ medium[0] }}">{{ medium[1] }}</option>
+                            {% assign key = medium[0] %}
+                            <option value="{{ key }}">{{ medium[1] }}（{{ site.data.shelf.mediaCounts[key] }}）</option>
                             {% endfor %}
                         </select>
                     </label>
@@ -69,7 +71,7 @@ description: 风雪乐雨的公开书架，浏览藏书、阅读进度、读后�
                     </label>
                 </div>
                 <noscript>
-                    <p>全部 {{ books.size }} 本</p>
+                    <p>{{ works.size }} 种书 · {{ books.size }} 个藏本</p>
                     {% for status in site.data.shelf.statuses %}
                     {% assign key = status[0] %}
                     {% assign count = site.data.shelf.counts[key] | default: 0 %}
@@ -83,7 +85,7 @@ description: 风雪乐雨的公开书架，浏览藏书、阅读进度、读后�
             <div class="shelf-tools" data-controls hidden>
                 <label class="shelf-search">
                     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.8" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.2"/><path d="m16 16 5 5"/></svg>
-                    <input id="shelf-query" type="search" autocomplete="off" aria-label="搜索书名、作者、ISBN、简介、文章、位置和笔记" placeholder="搜书名、作者、ISBN 或笔记">
+                    <input id="shelf-query" type="search" autocomplete="off" aria-label="搜索书名、作者、ISBN、载体、简介、文章、位置和笔记" placeholder="搜书名、作者、ISBN、载体或笔记">
                 </label>
                 <label class="shelf-sort">
                     <span class="interior-sr-only">排序</span>
@@ -104,26 +106,44 @@ description: 风雪乐雨的公开书架，浏览藏书、阅读进度、读后�
             </div>
             <p id="shelf-warning" role="alert" hidden>暂时无法搜索、筛选或排序。你仍可点开图书查看详情。 <button id="shelf-retry" type="button">重新加载</button></p>
             <div class="shelf-count is-total" data-controls hidden>
-                <span id="shelf-count" role="status">共 {{ books.size }} 本</span>
+                <span id="shelf-count" role="status">{{ works.size }} 种书 · {{ books.size }} 个藏本</span>
                 <button id="shelf-reset" type="button" hidden>清除筛选</button>
             </div>
             <div id="shelf-results" class="shelf-results">
-            {% for book in books %}
-                {% assign entry = site.data.shelf.entries[book.slug] %}
-                {% assign detail = '/library/b/' | append: book.slug | append: '/' | relative_url %}
-                <article class="shelf-book" data-slug="{{ book.slug | escape }}" data-filter="{{ entry.filter }}" data-group="{{ entry.group | escape }}">
-                    <a class="shelf-detail" href="{{ detail | escape }}">
-                        {% if forloop.index > 4 %}{% include book-jacket.html lazy=true %}{% else %}{% include book-jacket.html %}{% endif %}
-                        <div class="shelf-info">
-                            <h2>{{ book.title | escape }}</h2>
-                            <p>{% if book.author != '' %}{{ book.author | escape }}{% else %}{{ entry.category | escape }}{% endif %}</p>
-                            {% if entry.edition %}<p>{{ entry.edition | escape }}</p>{% endif %}
-                            <p class="shelf-meta">{% if book.doubanRating != nil %}<span title="豆瓣评分核对日期 {{ book.ratingUpdatedAt | slice: 0, 10 | escape }}">豆瓣 {{ entry.rating | escape }}</span>{% else %}暂无豆瓣评分{% endif %}<i aria-hidden="true">·</i>{{ entry.status | escape }}{% if entry.progress %} {{ entry.progress | escape }}{% endif %}</p>
-                            {% if book.publisher != '' or book.isbn != '' %}<p class="shelf-edition">{{ book.publisher | escape }} {% if book.isbn != '' %}ISBN {{ book.isbn | escape }}{% endif %}</p>{% endif %}
-                        </div>
-                    </a>
-                    {% if entry.noteCount > 0 %}<a class="shelf-notes" href="{{ detail | escape }}#reading-notes">{{ entry.noteCount }} 条{{ entry.noteLabel }} →</a>{% endif %}
-                    {% if entry.article != '' %}<a class="shelf-article" href="{{ entry.article | relative_url | escape }}">{{ entry.articleTitle | escape }}</a>{% endif %}
+            {% for pair in works %}
+                {% assign work = pair[1] %}
+                {% assign work_index = forloop.index %}
+                <article class="shelf-book" data-slug="{{ pair[0] | escape }}">
+                    {% for book in work.copies %}
+                    {% assign entry = site.data.shelf.entries[book.slug] %}
+                    {% assign detail = '/library/b/' | append: book.slug | append: '/' | relative_url %}
+                    <div class="shelf-copy" data-slug="{{ book.slug | escape }}" data-label="{{ entry.copyLabel }}" data-filter="{{ entry.filter }}" data-group="{{ entry.group | escape }}"{% if entry.article != '' %} data-article="{{ entry.articleTitle | escape }}"{% endif %}{% unless forloop.first %} hidden{% endunless %}>
+                        <a class="shelf-detail" href="{{ detail | escape }}">
+                            {% if work_index > 4 or forloop.first == false %}{% include book-jacket.html lazy=true %}{% else %}{% include book-jacket.html %}{% endif %}
+                            <div class="shelf-info">
+                                <h2>{{ book.title | escape }}</h2>
+                                <p>{% if book.author != '' %}{{ book.author | escape }}{% else %}{{ entry.category | escape }}{% endif %}</p>
+                                {% if entry.edition and work.copies.size == 1 %}<p>{{ entry.edition | escape }}</p>{% endif %}
+                                <p class="shelf-meta">{% if book.doubanRating != nil %}<span title="豆瓣评分核对日期 {{ book.ratingUpdatedAt | slice: 0, 10 | escape }}">豆瓣 {{ entry.rating | escape }}</span>{% else %}暂无豆瓣评分{% endif %}{% if work.copies.size == 1 %}<i aria-hidden="true">·</i>{{ entry.status | escape }}{% if entry.progress %} {{ entry.progress | escape }}{% endif %}{% endif %}</p>
+                                {% if work.copies.size == 1 and entry.medium %}<span class="copy-label" data-medium="{{ book.medium }}">{{ entry.medium }}</span>{% endif %}
+                                {% if book.publisher != '' or book.isbn != '' %}<p class="shelf-edition">{{ book.publisher | escape }} {% if book.isbn != '' %}ISBN {{ book.isbn | escape }}{% endif %}</p>{% endif %}
+                            </div>
+                        </a>
+                    </div>
+                    {% endfor %}
+                    {% if work.copies.size > 1 %}
+                    <div class="shelf-copies">
+                        {% for copy in work.copies %}
+                        {% assign info = site.data.shelf.entries[copy.slug] %}
+                        <a href="{{ '/library/b/' | append: copy.slug | append: '/' | relative_url | escape }}" data-copy="{{ copy.slug | escape }}">
+                            <span class="copy-label" data-medium="{{ copy.medium }}">{{ info.copyLabel }}</span>
+                            {{ info.status }}{% if info.progress %} {{ info.progress | escape }}{% endif %}
+                        </a>
+                        {% endfor %}
+                    </div>
+                    {% endif %}
+                    {% if work.noteCount > 0 %}<a class="shelf-notes" href="{{ '/library/b/' | append: pair[0] | append: '/' | relative_url | escape }}#reading-notes">{% if work.copies.size > 1 %}全书笔记 {{ work.noteCount }} 条{% else %}{{ work.noteCount }} 条{{ work.noteLabel }}{% endif %} →</a>{% endif %}
+                    {% for post in work.articles %}<a class="shelf-article" href="{{ post.article | relative_url | escape }}">{{ post.articleTitle | escape }}</a>{% endfor %}
                 </article>
             {% endfor %}
             </div>

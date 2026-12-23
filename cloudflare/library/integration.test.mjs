@@ -83,6 +83,30 @@ function seed(db,books) {
 const sample = JSON.parse(readFileSync(new URL('../../scripts/fixtures/library-legacy.json',import.meta.url),'utf8')).books;
 const book={title:'Test',slug:'a',public:true,id:'a',medium:'audio',location:'Shelf A',coverUrl:remote,externalId:'DO-NOT-SHARE'};
 const note={bookId:'a',chapter:'I',content:'text',quote:'quote',tags:['tag'],title:'title',kind:'thought'};
+test('linked copies reach Pages together, while hidden, orphaned and nonpublic links stay out', async t=>{
+  const {api,publish,db,fetchRelease}=setup(t);
+  const copies=['paper','ebook','audio'].map((medium,i)=>({
+    id:medium,slug:medium,medium,title:'同一本书',isbn:'9780306406157',public:i!==2
+  }));
+  await api('restore',{books:copies,notes:copies.map(b=>({...note,bookId:b.id,content:b.id}))});
+  const rows=(await api('state?deferLive=1')).books;
+  await api('books/link',{ids:rows.map(b=>b.id),versions:rows.map(b=>b.updatedAt)});
+  const {books}=await publish();
+  assert.deepEqual(books.map(b=>b.workSlug),['ebook','ebook']);
+  assert.ok(books.every(b=>b.notes[0].content===b.medium));
+  assert.doesNotMatch(JSON.stringify(books),/audio|workId/);
+  const digital=(await api('state?deferLive=1')).books.find(b=>b.medium==='ebook');
+  await api('books/ebook',{...digital,public:false},200,'PUT');
+  const remaining=(await publish()).books;
+  assert.equal(remaining.length,1);
+  assert.doesNotMatch(JSON.stringify(remaining),/ebook|audio|workSlug/);
+  assert.deepEqual((await publish(true)).books,books);
+  for (const invalid of [[books[0]],[books[1]],books.map(b=>({...b,workSlug:'private'})),
+    books.map(b=>({...b,workId:'private'}))]) {
+    seed(db,invalid);
+    assert.equal((await fetchRelease('catalog')).status,503);
+  }
+});
 test('migrations can be reapplied without losing data or breaking note constraints',async t=>{
   const {api,env,db}=setup(t);
   await api('restore',{books:[book],notes:[note]});

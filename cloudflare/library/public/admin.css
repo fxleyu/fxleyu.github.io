@@ -116,6 +116,17 @@ button.note-toggle {background:none;border:0;padding:0;gap:15px;width:100%;justi
 .note-chapters [data-manage-copy] {color:var(--muted)}
 .note-chapters blockquote,.note-chapters .prose {line-height:1.85;margin:6px 0 0}
 .reading-label {display:inline-block;vertical-align:2px;color:var(--blue);background:var(--tint);font:500 13px/1.7 system-ui;padding:0 7px;border-radius:4px}
+.medium-tag {display:inline-block;vertical-align:2px;font:500 13px/1.7 system-ui;border-radius:4px;padding:0 7px;color:#775520;background:#f6eedc}
+.medium-tag.ebook {color:#246449;background:#e5f2eb}
+.medium-tag.audio {color:#614489;background:#efeafa}
+.copy-record {padding:12px 0;border-bottom:1px solid var(--line)}
+.copy-record:first-child {padding-top:0}
+.copy-record .actions {flex-wrap:wrap;gap:0 18px}
+.copy-record [data-separate] {margin-left:auto}
+.copy-dialog [data-new-copy] {margin-top:16px;color:var(--blue)}
+.copy-dialog .bar,.note-heading:has([data-manage-sharing="1"]) {flex-wrap:wrap}
+.copy-choice {display:block}
+.copy-choice+.copy-choice {margin-top:8px}
 .preview-book summary {display:flex;align-items:center;gap:16px;list-style:none}
 .preview-book summary::after {content:"＋";color:var(--blue);margin-left:auto}
 .preview-book[open] summary::after {content:"−"}
@@ -163,7 +174,9 @@ dialog .cover {font-size:11px;padding-inline:8px;justify-content:center;align-it
 .c3 {background:#843e31;color:#fff4e4}
 .c4 {background:#dce4f4;color:#1c3a75}
 .book-options {text-align:right;font-size:14px;min-width:100px}
-.book-actions {display:flex;flex-wrap:wrap;gap:0 16px}
+.book-actions {display:flex;flex-wrap:wrap;gap:0 14px;max-width:210px}
+.grid .book-actions {gap:0 10px}
+.grid .book-actions button {min-height:36px;font-size:14px}
 .grid {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:20px}
 .grid .book,.grid .open {display:block}
 .grid .book {border:0;padding-bottom:0}
@@ -304,7 +317,7 @@ dialog .error {margin:0 24px 18px}
   .toolbar select,.options select {font-size:16px}
   .book {gap:0 10px}
   .open {gap:12px}
-  .book-actions {gap:0 12px}
+  .book-actions {gap:0 12px;max-width:none}
   .book-actions:has([data-progress]) {grid-column:1/-1;grid-row:auto;justify-content:flex-start}
   .book:has([data-progress]) .book-options {align-self:center}
   .weread-stats dl {grid-template-columns:repeat(3,minmax(0,1fr))}

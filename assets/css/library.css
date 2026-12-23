@@ -208,6 +208,32 @@
   font-weight: 600;
   color: #715020;
 }
+.bookshelf .copy-label {
+  display: inline-block;
+  white-space: nowrap;
+  border-radius: 5px;
+  padding: 2px 7px;
+  color: #705026;
+  background: #f5ecdc;
+  font: 600 .8125rem/1.5 var(--sans);
+}
+.bookshelf .copy-label[data-medium=ebook] { background: var(--tint); color: var(--accent); }
+.bookshelf .copy-label[data-medium=audio] { background: #e1f1e9; color: #20604b; }
+.bookshelf .shelf-info .copy-label { margin-top: 6px; }
+.bookshelf .shelf-copies {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 18px;
+  margin-top: 3px;
+}
+.bookshelf .shelf-copies a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  font-size: .875rem;
+  gap: 6px;
+}
+.bookshelf .shelf-copies a:hover { color: var(--accent); }
 .bookshelf .shelf-info .shelf-edition {
   display: none;
 }
@@ -294,6 +320,7 @@
   display: block;
 }
 .bookshelf .is-list .shelf-article,
+.bookshelf .is-list .shelf-copies,
 .bookshelf .is-list .shelf-notes {
   margin-left: 96px;
 }
@@ -355,6 +382,26 @@
 .book-page .book-jacket { grid-row: span 2; }
 .book-page .book-body { grid-column: 2; }
 .book-page .book-reading { margin: 12px 0 0; font-weight: 600; }
+.book-page .book-copies {
+  margin-top: 22px;
+  border-block: 1px solid var(--line);
+  font-size: .9375rem;
+}
+.book-page .book-copies a {
+  display: grid;
+  align-items: center;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 12px;
+  line-height: 1.65;
+  padding: 12px 0;
+}
+.book-page .book-copies a + a { border-top: 1px solid var(--line); }
+.book-page .book-copies [aria-current] { color: var(--ink); }
+.book-page .book-copies [aria-current] span:last-child { color: var(--muted); }
+.book-page .copy-notes {
+  margin: 24px 0 0;
+  font-size: .9375rem;
+}
 .book-page .book-stats {
   margin: 18px 0 0;
   font-size: .9375rem;
@@ -521,7 +568,4 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .bookshelf .book-jacket { transition: none; }
-}
-@media (min-width: 641px) {
-  .bookshelf .shelf-count.is-total { display: none; }
 }

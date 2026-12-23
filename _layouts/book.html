@@ -3,6 +3,8 @@ layout: default
 ---
 {% assign book = page.book %}
 {% assign entry = site.data.shelf.entries[book.slug] %}
+{% assign work_slug = book.workSlug | default: book.slug %}
+{% assign work = site.data.shelf.works[work_slug] %}
 <article class="apple-library bookshelf book-page">
     <a class="interior-back" href="{{ '/library/' | relative_url }}">← 返回个人图书馆</a>
     <div class="book-profile">
@@ -11,26 +13,44 @@ layout: default
             <p class="interior-kicker">{{ entry.category | escape }}{% if entry.medium %} · {{ entry.medium }}{% endif %}</p>
             <h1>{{ book.title | escape }}</h1>
             {% if book.author != '' %}<p class="book-byline">{{ book.author | escape }}</p>{% endif %}
-            <p class="book-reading">{{ entry.status }}{% if entry.progress %} {{ entry.progress | escape }}{% endif %}{% if entry.noteCount > 0 %} · <a href="#reading-notes">{{ entry.noteCount }} 条{{ entry.noteLabel }} ↓</a>{% endif %}</p>
+            <p class="book-reading">{{ entry.status }}{% if entry.progress %} {{ entry.progress | escape }}{% endif %}{% if work.noteCount > 0 %} · <a href="#reading-notes">{{ work.noteCount }} 条{{ work.noteLabel }} ↓</a>{% endif %}</p>
         </header>
         <div class="book-body">
+            {% if work.copies.size > 1 %}
+            <nav class="book-copies" aria-label="切换藏本">
+                {% for copy in work.copies %}
+                {% assign info = site.data.shelf.entries[copy.slug] %}
+                <a href="{{ '/library/b/' | append: copy.slug | append: '/' | relative_url | escape }}" data-copy="{{ copy.slug | escape }}"{% if copy.slug == book.slug %} aria-current="page"{% endif %}>
+                    <span class="copy-label" data-medium="{{ copy.medium }}">{{ info.copyLabel }}</span>
+                    <span>{{ info.status }}{% if info.progress %} {{ info.progress | escape }}{% endif %}{% if info.noteCount > 0 %} · {{ info.noteCount }} 条{{ info.noteLabel }}{% endif %}{% if copy.location != '' %} · {{ copy.location | escape }}{% endif %}</span>
+                    <span>{% if copy.slug == book.slug %}当前{% else %}查看 →{% endif %}</span>
+                </a>
+                {% endfor %}
+            </nav>
+            {% endif %}
             {% if entry.stats != '' %}<p class="book-stats">微信读书 · {{ entry.stats | escape }}</p>{% endif %}
-            {% if entry.article != '' %}
+            {% if work.articles.size > 0 %}
             <nav class="book-links" aria-label="相关文章">
-                <a href="{{ entry.article | relative_url | escape }}">{{ entry.articleTitle | escape }} →</a>
+                {% for post in work.articles %}<a href="{{ post.article | relative_url | escape }}">{{ post.articleTitle | escape }} →</a>{% endfor %}
             </nav>
             {% endif %}
             {% if entry.review != '' %}<h2>我的读后感</h2><p class="book-text">{{ entry.review | escape }}</p>{% endif %}
-            {% if entry.noteCount > 0 %}
+            {% if work.noteCount > 0 %}
             <section aria-labelledby="reading-notes">
-                <h2 id="reading-notes">阅读笔记 · {{ entry.noteCount }} 条</h2>
-                {% for chapter in entry.chapters %}
-                <details class="book-chapter"{% if entry.chapters.size == 1 %} open{% endif %}>
+                <h2 id="reading-notes">阅读笔记 · {{ work.noteCount }} 条</h2>
+                {% for copy in work.copies %}
+                {% assign info = site.data.shelf.entries[copy.slug] %}
+                {% if info.noteCount > 0 %}
+                {% if work.copies.size > 1 %}
+                <h3 class="copy-notes"><span class="copy-label" data-medium="{{ copy.medium }}">{{ info.copyLabel }}</span> {{ info.noteCount }} 条{{ info.noteLabel }}{% if copy.title != book.title %} · {{ copy.title | escape }}{% endif %}</h3>
+                {% endif %}
+                {% for chapter in info.chapters %}
+                <details class="book-chapter"{% if info.chapters.size == 1 %} open{% endif %}>
                     <summary>{{ chapter.title | escape }} <span>· {{ chapter.summary }}</span></summary>
                     {% for note in chapter.notes %}
-                    <article class="book-note" id="note-{{ note.number }}" tabindex="-1">
+                    <article class="book-note" id="{% if copy.slug != book.slug %}copy-{{ copy.slug | escape }}-{% endif %}note-{{ note.number }}" tabindex="-1">
                         <p class="book-note-meta">
-                            <a href="#note-{{ note.number }}">{{ site.data.shelf.note_kinds[note.kind] }} {{ note.number }}</a>
+                            <a {% if copy.slug != book.slug %}data-copy="{{ copy.slug | escape }}" {% endif %}href="{% if copy.slug != book.slug %}{{ '/library/b/' | append: copy.slug | append: '/' | relative_url | escape }}{% endif %}#note-{{ note.number }}">{{ site.data.shelf.note_kinds[note.kind] }} {{ note.number }}</a>
                             {% if note.title == '微信读书划线' or note.title == '微信读书想法' %} · 微信读书{% endif %}
                         </p>
                         {% if note.title != '' and note.title != '微信读书划线' and note.title != '微信读书想法' %}<h3>{{ note.title | escape }}</h3>{% endif %}
@@ -44,6 +64,8 @@ layout: default
                     </article>
                     {% endfor %}
                 </details>
+                {% endfor %}
+                {% endif %}
                 {% endfor %}
             </section>
             {% endif %}
@@ -69,7 +91,7 @@ layout: default
                 </dd>
             </dl>
             {% if entry.platform != '' %}<h2>微信读书点评</h2><p class="book-text">{{ entry.platform | escape }}</p>{% endif %}
-            {% if entry.noteCount > 0 %}<a class="interior-back" href="{{ '/library/' | relative_url }}">← 返回书架</a>{% endif %}
+            {% if work.noteCount > 0 %}<a class="interior-back" href="{{ '/library/' | relative_url }}">← 返回书架</a>{% endif %}
         </div>
     </div>
 </article>
