@@ -184,6 +184,16 @@ npm 12 使用 `allowScripts` 管理依赖安装脚本。本项目仅允许锁定
 
 ## 访问统计
 
+公开站点同时使用 Cloudflare Web Analytics 和百度统计。仅 `JEKYLL_ENV=production` 构建输出统计代码，且浏览器域名必须与 `site.url` 一致。本地预览和独立部署的图书馆管理端不加载这些脚本。
+
+### Cloudflare Web Analytics
+
+登录 [Cloudflare 控制台](https://dash.cloudflare.com/)，进入「Web Analytics」，选择 `fxleyu.github.io` 查看访问量和页面性能。公共布局在 `</body>` 前加载一次统计脚本，覆盖博客文章、公开书架和图书详情。打开线上页面后，可在浏览器网络面板检查 `beacon.min.js` 加载和 `/cdn-cgi/rum` 上报请求。
+
+`_config.yml` 中的 `cloudflare_analytics_token` 是随网页公开的站点标识，留空即可关闭 Cloudflare 统计。不要在这里填写 Cloudflare API 令牌或其他服务密钥。
+
+### 百度统计
+
 访问数据在[百度统计](https://tongji.baidu.com/)查看。登录后选择「风雪乐雨的博客 / fxleyu.github.io」，站点编号为 `23517469`。该站点于 2026-09-10 重新创建，从新代码上线后开始累计，旧统计 ID 的历史数据不会自动迁入。
 
 - 「网站概况 / 趋势分析」：浏览量（PV）、访客数（UV）及变化趋势。
@@ -191,7 +201,7 @@ npm 12 使用 `allowScripts` 管理依赖安装脚本。本项目仅允许锁定
 - 「全部来源」：搜索引擎、外部链接及直接访问。
 - 「受访页面」：各篇文章的访问情况。
 
-跟踪 ID 配置在 `_config.yml` 的 `baidu_analytics`，设置为空字符串可关闭统计。仅 `JEKYLL_ENV=production` 构建会输出统计代码，且浏览器域名必须与 `site.url` 一致；本地开发和本地预览不加载统计脚本。代码通过公共页头加载，每页一次。
+公共页头每页加载一次百度统计。将 `_config.yml` 中的 `baidu_analytics` 留空即可关闭百度统计。
 
 部署后可在「使用设置 → 代码安装检查」检查首页。新代码的报告可能需要约 20 分钟更新，以百度统计后台提示为准。
 
