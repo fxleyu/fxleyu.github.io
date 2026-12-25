@@ -1,4 +1,5 @@
 import { loadDiscussion } from './comment-api.js';
+import { setupEditor } from './comment-editor.js';
 
 function element(tag, text, className) {
     const node = document.createElement(tag);
@@ -7,121 +8,140 @@ function element(tag, text, className) {
     return node;
 }
 
+function avatar(comment, ownerAvatar) {
+    const badge = element('span', comment.login.slice(0, 1).toUpperCase(), 'comment-avatar');
+    badge.setAttribute('aria-hidden', 'true');
+    if (ownerAvatar || comment.authorId) {
+        const image = document.createElement('img');
+        image.alt = '';
+        image.loading = 'lazy';
+        image.referrerPolicy = 'no-referrer';
+        image.addEventListener('load', () => image.classList.add('is-loaded'));
+        image.addEventListener('error', () => image.remove());
+        image.src = ownerAvatar || 'https://avatars.githubusercontent.com/u/' + comment.authorId + '?s=80';
+        badge.append(image);
+    }
+    return badge;
+}
+
 // GitHub supplies the text, never markup or the destination of a link.
-function commentRow(comment, issueURL, owner) {
+function commentRow(comment, issueURL, owner, ownerAvatar) {
     const { login, id, createdAt, body } = comment;
+    const isOwner = login.toLowerCase() === owner.toLowerCase();
     const row = document.createElement('li');
-    const initial = element('span', login.slice(0, 1).toUpperCase(), 'comment-initial');
-    initial.setAttribute('aria-hidden', 'true');
     const meta = element('div', '', 'comment-meta');
     meta.append(element('strong', login));
-    if (login.toLowerCase() === owner.toLowerCase()) meta.append(element('span', '博主', 'comment-author'));
+    if (isOwner) meta.append(element('span', '博主', 'comment-author'));
 
     const link = document.createElement('a');
     link.href = id === null ? issueURL : issueURL + '#issuecomment-' + id;
     link.target = '_blank';
     link.rel = 'noopener noreferrer';
-    const time = element('time', new Date(createdAt).toLocaleDateString('zh-CN', { dateStyle: 'long' }));
+    const date = new Date(createdAt).toLocaleDateString('zh-CN', { dateStyle: 'long' });
+    link.setAttribute('aria-label', date + '，查看 ' + login + ' 的原文');
+    const time = element('time', date);
     time.dateTime = createdAt;
     link.append(time);
     meta.append(link);
     const content = element('p', body.trim() ? body : '请点击日期在 GitHub 查看原文。');
     content.dir = 'auto';
-    row.append(initial, meta, content);
+    row.append(avatar(comment, isOwner && ownerAvatar), meta, content);
     return row;
 }
 
 function setupComments(root) {
     const { repository, term, issue } = root.dataset;
-    const base = 'https://github.com/' + repository + '/issues/';
     const owner = repository.split('/')[0];
     const list = root.querySelector('ol');
     const count = root.querySelector('[data-count]');
-    const status = root.querySelector('[role=status]');
-    const action = root.querySelector('.comment-actions a');
-    const fallback = { href: action.href, text: action.textContent };
+    const status = root.querySelector('[data-list-status]');
+    const fallback = root.querySelector('.comment-fallback');
     const refresh = root.querySelector('[data-refresh]');
     const more = root.querySelector('[data-more]');
+    const write = root.querySelector('[data-write]');
     let number = issue ? Number(issue) : null;
     let page = 0;
-    let state = 'idle';
+    let loading = false;
+    let pendingWrite = false;
+    const showEditor = setupEditor(root, () => load(1));
 
     async function load(nextPage) {
-        if (state === 'loading') return;
-        state = 'loading';
+        if (loading || !root.querySelector('#comment-editor').hidden) return;
+        loading = true;
         more.disabled = refresh.disabled = true;
+        fallback.hidden = true;
         status.textContent = '正在加载留言…';
         status.classList.remove('is-error');
         list.setAttribute('aria-busy', 'true');
-        // Do not offer to start a second thread while the lookup is uncertain.
-        action.href = number ? base + number : fallback.href;
-        action.textContent = number ? '在 GitHub 查看讨论 ↗' : fallback.text;
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), 10000);
         try {
             const result = await loadDiscussion({
                 repository, term, issueNumber: number, page: nextPage, signal: controller.signal
             });
-            const rows = result.comments.map(comment => commentRow(comment, base + result.number, owner));
+            const url = 'https://github.com/' + repository + '/issues/' + result.number;
+            const rows = result.comments.map(comment => commentRow(comment, url, owner, root.dataset.avatar));
             if (nextPage === 1) list.replaceChildren(...rows);
             else list.append(...rows);
             page = nextPage;
             number = result.number;
             const size = list.childElementCount;
             list.hidden = !size;
-            count.textContent = size + (result.hasMore ? '+' : '') + ' 条';
+            count.textContent = size ? size + (result.hasMore ? '+' : '') : '';
             more.hidden = !result.hasMore;
             more.textContent = '加载更多留言';
-            refresh.textContent = '刷新留言';
-            if (!number) {
-                status.textContent = '还没有留言。请保留 GitHub 预填的标题，在正文中写下第一条留言。';
-                action.href = base + 'new?title=' + encodeURIComponent(term);
-                action.textContent = '在 GitHub 写第一条留言 ↗';
-            } else {
-                status.textContent = size ? '' : '还没有留言。';
-                if (result.locked) status.textContent = '讨论已锁定。';
-                action.href = base + number;
-                action.textContent = result.locked ? '在 GitHub 查看讨论 ↗' : '在 GitHub 留言 ↗';
+            write.hidden = result.locked;
+            status.textContent = size ? '' : '还没有留言，来聊聊你的想法吧。';
+            if (result.locked) status.textContent = '讨论已锁定。';
+            if (number) {
+                const link = fallback.querySelector('a');
+                link.href = url;
+                link.textContent = '在 GitHub 查看讨论 ↗';
             }
         } catch (error) {
             status.classList.add('is-error');
-            if (error.code === 'rate') status.textContent = 'GitHub 请求次数已达上限，请稍后重试。';
-            else if (controller.signal.aborted) status.textContent = '加载超时，请重试或前往 GitHub 查看。';
-            else status.textContent = '暂时无法加载留言，请重试或前往 GitHub 查看。';
+            if (error.code === 'rate') status.textContent = '请求过于频繁，请稍后刷新留言。';
+            else if (error.code === 'ambiguous') {
+                write.hidden = true;
+                status.textContent = '这篇文章有多个讨论，请在 GitHub 查看。';
+            } else if (controller.signal.aborted) status.textContent = '留言加载超时，请刷新重试。';
+            else status.textContent = '暂时无法加载留言，请刷新重试。';
+            fallback.hidden = false;
             if (nextPage > 1) more.textContent = '重试加载更多';
-            else refresh.textContent = '重新加载';
         } finally {
             clearTimeout(timer);
             list.setAttribute('aria-busy', 'false');
-            refresh.hidden = false;
             more.disabled = refresh.disabled = false;
-            state = 'settled';
+            loading = false;
+            if (pendingWrite && !write.hidden) showEditor(number);
+            pendingWrite = false;
         }
     }
 
-    // Native details keeps the discussion link accessible without JavaScript.
-    root.addEventListener('toggle', () => {
-        if (root.open && state === 'idle') load(1);
-    });
+    root.querySelector('.comment-tools').hidden = false;
+    fallback.hidden = true;
     refresh.addEventListener('click', () => load(1));
     more.addEventListener('click', () => load(page + 1));
-    // Leave the link intact for this navigation. A new issue can take time to appear in search.
-    action.addEventListener('click', () => {
-        if (!action.href.startsWith(base + 'new?')) return;
-        setTimeout(() => {
-            if (!action.href.startsWith(base + 'new?')) return;
-            action.href = fallback.href;
-            action.textContent = fallback.text;
-            status.textContent = '发表后请刷新留言。新讨论可能稍后才会显示，请勿重复创建。';
-        }, 0);
+    write.addEventListener('click', () => {
+        if (!loading) showEditor(number);
+        else {
+            pendingWrite = true;
+            status.textContent = '正在打开留言编辑器…';
+        }
     });
-    function followAnchor() {
-        if (window.location.hash === '#' + root.id) root.open = true;
+    if (new URLSearchParams(window.location.search).has('utterances')) {
+        showEditor(number);
+    } else if (window.location.hash === '#comments' || !('IntersectionObserver' in window)) {
+        load(1);
+    } else {
+        const observer = new IntersectionObserver(entries => {
+            if (!entries.some(entry => entry.isIntersecting)) return;
+            observer.disconnect();
+            if (!page) load(1);
+        }, { rootMargin: '320px 0px' });
+        observer.observe(root);
     }
-    window.addEventListener('hashchange', followAnchor);
-    followAnchor();
-    if (root.open) load(1);
 }
 
-const comments = document.querySelector('details.article-comments');
+const comments = document.querySelector('section.article-comments');
 if (comments) setupComments(comments);

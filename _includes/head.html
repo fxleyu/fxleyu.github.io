@@ -49,6 +49,7 @@
     <script>
     var _hmt = _hmt || [];
     (function() {
+      if (new URLSearchParams(location.search).has('utterances')) return;
       if (window.location.hostname !== new URL({{ site.url | jsonify }}).hostname) return;
       var hm = document.createElement("script");
       hm.src = "https://hm.baidu.com/hm.js?{{ site.baidu_analytics }}";

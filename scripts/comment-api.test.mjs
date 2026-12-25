@@ -11,7 +11,7 @@ const issue = {
     number: 8, title: params.term, locked: false, comments: 0, repository_url: base,
     user: { login: 'reader' }, created_at: createdAt, body: '首条留言'
 };
-const reply = { id: 75, user: { login: 'author' }, created_at: createdAt, body_text: '<img src=x>', body: 'raw' };
+const reply = { id: 75, user: { id: 99, login: 'author' }, created_at: createdAt, body_text: '<img src=x>', body: 'raw' };
 const search = (...items) => ({ total_count: items.length, incomplete_results: false, items });
 
 function mockGitHub(t, ...responses) {
@@ -52,7 +52,7 @@ test('a pinned issue survives a rename and skips the Utterances article link, re
         locked: true, comments_url: 'https://untrusted.example/'
     }, [reply]);
     assert.deepEqual(await loadDiscussion({ ...params, issueNumber: 8, signal }), {
-        number: 8, locked: true, comments: [{ id: 75, login: 'author', body: '<img src=x>', createdAt }], hasMore: false
+        number: 8, locked: true, comments: [{ id: 75, authorId: 99, login: 'author', body: '<img src=x>', createdAt }], hasMore: false
     });
     assert.deepEqual(requests.map(r => r.url.href), [base + '/issues/8', base + '/issues/8/comments?per_page=30&page=1']);
     for (const { options } of requests) {

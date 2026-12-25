@@ -27,7 +27,11 @@ async function findIssue(repository, term, signal) {
         throw new Error('Invalid or incomplete issue search');
     }
     const matches = data.items.filter(item => item.title === term);
-    if (matches.length > 1) throw new Error('Multiple discussions match this path');
+    if (matches.length > 1) {
+        const error = new Error('Multiple discussions match this path');
+        error.code = 'ambiguous';
+        throw error;
+    }
     return matches[0];
 }
 
@@ -39,7 +43,9 @@ function comment(item, opening = false) {
         typeof item.created_at !== 'string' || !Number.isFinite(Date.parse(item.created_at))) {
         throw new Error('Invalid GitHub comment');
     }
-    return { id: opening ? null : item.id, login, body, createdAt: item.created_at };
+    const entry = { id: opening ? null : item.id, login, body, createdAt: item.created_at };
+    if (positive(item.user?.id)) entry.authorId = item.user.id;
+    return entry;
 }
 
 export async function loadDiscussion({ repository, term, issueNumber, page = 1, signal }) {

@@ -1,6 +1,6 @@
 /* Offline support for fxleyu.github.io. Bump this version when the app shell changes. */
 const CACHE_PREFIX = 'fxleyu-';
-const CACHE_NAME = CACHE_PREFIX + 'reading-20261225-v17';
+const CACHE_NAME = CACHE_PREFIX + 'reading-20261225-v18';
 const LEGACY_CACHES = ['precache-v1', 'runtime', 'main-precache-v1', 'main-runtime', 'main-precache-then-runtime'];
 const PRECACHE_LIST = [
   './',
@@ -50,6 +50,8 @@ self.addEventListener('fetch', function (event) {
   const request = event.request;
   const url = new URL(request.url);
   if (request.method !== 'GET' || url.origin !== self.location.origin) return;
+  // Never persist a comment sign-in callback in the offline cache.
+  if (url.searchParams.has('utterances')) return;
 
   // The shelf can be withdrawn or revised. Never persist snapshots or book details offline.
   const relativePath = url.pathname.slice(new URL('./', self.location.href).pathname.length);

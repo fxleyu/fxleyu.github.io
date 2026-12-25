@@ -153,7 +153,7 @@ test('only a matching catalog may rearrange the static cards and attached articl
     assert.throws(() => joinCatalog(catalog, 'public-v1', [...cards].reverse()), /order/);
 });
 
-test('the offline shell does not retain the public catalog, withdrawn pages or jackets', async () => {
+test('the offline shell excludes library content and comment sign-in callbacks', async () => {
     const handlers = {};
     const self = {
         location: new URL('https://example.org/blog/sw.js'),
@@ -163,7 +163,7 @@ test('the offline shell does not retain the public catalog, withdrawn pages or j
     vm.runInNewContext(worker, { self, URL, fetch: () => { throw new Error('handler cached fetch'); } });
     const request = path => handlers.fetch({ request: { url: new URL(path, self.location.href), method: 'GET' } });
     for (const path of ['library/', 'library/catalog.json', 'library/version.json',
-        'library/b/test-book/', 'library/covers/a.png', 'img/library/a.svg']) {
+        'library/b/test-book/', 'library/covers/a.png', 'img/library/a.svg', 'article/?utterances=mock']) {
         assert.doesNotThrow(() => request(path));
     }
     assert.throws(() => request('archive/'), /handler cached fetch/);

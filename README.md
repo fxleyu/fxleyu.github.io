@@ -4,7 +4,7 @@
 
 ## 基础组件
 
-页面由项目自己的 Jekyll 模板、原生 CSS 和 JavaScript 组成。浏览器无需前端框架或第三方 JavaScript 运行时。静态资源使用 [esbuild](https://esbuild.github.io/) 编译和压缩，npm 只有这一个直接开发依赖。
+页面由项目自己的 Jekyll 模板、原生 CSS 和 JavaScript 组成。阅读文章和查看留言无需前端框架，写留言时按需加载 Utterances。静态资源使用 [esbuild](https://esbuild.github.io/) 编译和压缩，npm 只有这一个直接开发依赖。
 
 项目使用以下工具链，本地开发与 GitHub Actions 共用版本声明和锁文件：
 
@@ -141,11 +141,12 @@ title: 随笔
 
 ## 文章留言
 
-文章末尾使用原生折叠列表。展开或访问文章的 `#comments` 锚点时，浏览器匿名读取公开 GitHub Issues，每页最多加载 30 条回复。收起后再次展开复用当前页面的内容。留言按纯文本显示，点击日期可查看 GitHub 原文。关闭 JavaScript 后仍可展开并前往 GitHub。
+文章末尾的留言区接近可视区域时才读取公开 GitHub Issues。访问 `#comments` 时会立即加载。原生列表按纯文本显示，每页最多 30 条回复，点击日期可查看 GitHub 原文。加载失败可刷新或通过备用链接打开讨论。
 
 - `_config.yml` 的 `comments.enabled` 和 `comments.repository` 控制全站开关及仓库。单篇文章可在 front matter 中设置 `comments: false` 或用 `comment_issue: 221` 指定讨论编号。修改已有讨论的文章地址前，先绑定原编号。
-- 未指定编号时，用发布路径去掉开头的 `/` 后精确匹配 Issue 标题，保留大小写和末尾的 `/`。首次留言跳转到已填好标题的 GitHub 新建页，请保留标题并在正文填写留言。读者创建的 Issue 正文计作首条留言，旧 Utterances 机器人的文章说明不计入。
-- 发表和回复都在 GitHub 完成，博客不持有访问令牌。新讨论进入 GitHub 搜索结果可能有延迟，返回后可点击「刷新留言」。查询失败、限流或标题重复时，使用 GitHub 链接核对讨论，避免重复建帖。
+- 未指定编号时，按发布路径去掉开头的 `/` 后精确匹配 Issue 标题，保留大小写和末尾的 `/`。读者创建的 Issue 正文计作首条留言，Utterances 机器人的文章说明不计入。若有多个同名讨论，请在文章中明确指定编号。
+- 点击「写留言」后，原位加载 [Utterances](https://utteranc.es/) 官方编辑器。首次使用需授权 GitHub，回到原文后自动打开编辑器。发言使用读者本人的账号，仓库需安装 Utterances 应用并开启 Issues。新讨论由该应用在首次发表时创建，进入 GitHub 搜索结果可能稍有延迟。
+- 编辑器打开期间暂时隐藏原生列表。点击「返回列表」会刷新留言，同页再次打开复用已有编辑器。关闭 JavaScript 时保留 GitHub 讨论链接。授权回调不进入离线缓存，也不加载统计脚本。不要把 GitHub 密钥写入页面或站点配置。
 
 ## 写文章与管理配图
 
