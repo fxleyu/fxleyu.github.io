@@ -1,5 +1,6 @@
 ---
 layout   : post
+comment_issue: 414
 title    : "学习《架构整洁之道》"
 date     : 2020-05-16 15:23:00
 author   : fxleyu

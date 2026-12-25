@@ -25,6 +25,9 @@ layout: default
         {% endunless %}
         <div class="apple-reading-flow">
             <div class="post-container">{% include post-body.html post=page html=content %}</div>
+            {% if site.comments.enabled and page.comments != false %}
+                {% include comments.html %}
+            {% endif %}
             <div class="apple-reading-end">
                 {% include related-posts.html %}
                 <nav class="post-pagination" aria-label="相邻文章">
@@ -33,16 +36,6 @@ layout: default
                 </nav>
                 <a class="interior-back" href="{{ site.baseurl }}/archive/">浏览全部文章 <span aria-hidden="true">›</span></a>
             </div>
-            {% if site.comments.enabled %}
-            <section class="article-comments" aria-label="文章评论">
-                <script src="https://utteranc.es/client.js"
-                        repo="{{ site.comments.repository | escape }}"
-                        issue-term="{{ site.comments.issue_term | escape }}"
-                        theme="github-light"
-                        crossorigin="anonymous"
-                        async></script>
-            </section>
-            {% endif %}
         </div>
     </div>
 </article>

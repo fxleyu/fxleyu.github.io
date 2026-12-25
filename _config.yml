@@ -47,7 +47,6 @@ heading_anchors: true
 comments:
   enabled: true
   repository: fxleyu/fxleyu.github.io
-  issue_term: pathname
 # Preserve historical publication dates and URLs.
 timezone: CN  
 

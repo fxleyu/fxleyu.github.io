@@ -15,7 +15,7 @@ async function fixture(t) {
   await mkdir(path.join(root, 'assets/js'), { recursive: true });
   await writeFile(path.join(root, 'assets/css/site.css'), '@import "./reading.css";\nbody { color: #123456; }\n');
   await writeFile(path.join(root, 'assets/css/reading.css'), '.reading-column { max-width: 700px; }\n');
-  for (const name of ['site', 'archive', 'library', 'sw-registration']) {
+  for (const name of ['site', 'archive', 'comments', 'library', 'sw-registration']) {
     await writeFile(path.join(root, `assets/js/${name}.js`), `window.${name.replace('-', '_')} = true;\n`);
   }
   await writeFile(path.join(root, 'assets/js/snackbar.js'), 'window.createSnackbar = function (message) { return message; };\n');
@@ -36,12 +36,12 @@ function isAlive(pid) {
   catch (error) { if (error.code === 'ESRCH') return false; throw error; }
 }
 
-test('build emits six browser assets, preserves globals and avoids unchanged writes', async t => {
+test('build emits seven browser assets, preserves globals and avoids unchanged writes', async t => {
   const root = await fixture(t);
   const first = await buildAssets({ root });
-  assert.equal(first.changed.length, 6);
+  assert.equal(first.changed.length, 7);
   assert.deepEqual(first.files.map(file => path.basename(file)).sort(), [
-    'archive.min.js', 'library.min.js', 'site.min.css', 'site.min.js', 'snackbar.min.js', 'sw-registration.min.js'
+    'archive.min.js', 'comments.min.js', 'library.min.js', 'site.min.css', 'site.min.js', 'snackbar.min.js', 'sw-registration.min.js'
   ]);
   const before = await Promise.all(first.files.map(file => stat(file).then(info => info.mtimeMs)));
   assert.equal((await buildAssets({ root })).changed.length, 0);
